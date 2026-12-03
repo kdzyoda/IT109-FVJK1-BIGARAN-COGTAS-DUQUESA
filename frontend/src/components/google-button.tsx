@@ -29,6 +29,7 @@ declare global {
               size: "large";
               shape: "rectangular";
               text: "continue_with";
+              locale?: string;
               logo_alignment: "left";
               width: number;
             }
@@ -39,7 +40,7 @@ declare global {
   }
 }
 
-const GOOGLE_IDENTITY_SCRIPT = "https://accounts.google.com/gsi/client";
+const GOOGLE_IDENTITY_SCRIPT = "https://accounts.google.com/gsi/client?hl=en";
 const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim() ?? "";
 
 export function GoogleButton() {
@@ -109,6 +110,7 @@ export function GoogleButton() {
         size: "large",
         shape: "rectangular",
         text: "continue_with",
+        locale: "en",
         logo_alignment: "left",
         width: Math.max(200, Math.floor(mount.getBoundingClientRect().width)),
       });
