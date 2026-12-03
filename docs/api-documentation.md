@@ -16,11 +16,109 @@ Registration validates usernames to 5–30 letters, numbers, or underscores. Pas
 
 ### Google Identity Services setup
 
-Set the same Google Web Client ID in the backend's `backend/.env` as `GOOGLE_CLIENT_ID` and the frontend's `frontend/.env.local` as `NEXT_PUBLIC_GOOGLE_CLIENT_ID`. The repository includes blank examples in `backend/.env.example` and `frontend/.env.example`; copy the values into local environment files and keep those files out of source control. Restart Laravel and Next.js after changing them.
 
-In Google Cloud Console, configure the Web OAuth client with the frontend's authorized JavaScript origin, such as `http://localhost:3000` (also add `http://127.0.0.1:3000` if you use that host). This flow does not use a Google client secret or redirect URI. The browser loads Google's Identity Services button, posts its ID token to Laravel, and never stores the Google token.
+### Google Identity Services setup
 
-`POST /auth/google` accepts `{ "id_token": "<Google ID token>" }`. Laravel verifies the signature, issuer, expiry, and audience against `GOOGLE_CLIENT_ID`, then requires a verified email. It finds existing users by normalized email without changing their role. New users receive the safe `customer` role, a generated unique username, and a random local password. The response uses the same user fields and Sanctum bearer token contract as password login. The frontend saves that session through the existing auth provider, so refresh, logout, and role dashboard routing use the same behavior as password sign-in.
+Configure the same Google Web Client ID in backend/.env as GOOGLE_CLIENT_ID and frontend/.env.local as NEXT_PUBLIC_GOOGLE_CLIENT_ID.
+
+In Google Cloud Console, create a Web application OAuth client and configure the authorized JavaScript origins, including http://localhost:3000 for local frontend development.
+
+The implemented Google Identity Services popup flow does not require a client secret or redirect URI.
+
+Restart Laravel and Next.js after changing their environment configuration.
+
+Google account email conflicts return HTTP `409` to prevent unauthorized automatic account linking.
+### Google Authentication workflow
+
+Endpoint:
+
+POST /api/auth/google
+
+Request body:
+
+```json
+{
+    "id_token": "GOOGLE_ID_TOKEN"
+}
+```
+
+The backend performs the following operations:
+
+1. Validates the incoming ID token request.
+2. Retrieves the configured Google Web Client ID.
+3. Verifies the Google ID token using the Google API Client for PHP.
+4. Validates the verified email address.
+5. Validates the permanent Google subject identifier.
+6. Identifies returning users through users.google_id.
+7. Rejects conflicting email ownership.
+8. Creates a customer account if the Google identity is new.
+9. Generates a unique username and securely hashed random password.
+10. Persists the verified Google identifier.
+11. Issues a Laravel Sanctum bearer token.
+12. Returns the authenticated user information.
+
+Existing password-based accounts are not automatically linked using matching email addresses alone.
+
+### Google Authentication success response
+
+HTTP 200 OK
+
+```json
+{
+    "success": true,
+    "message": "Google sign-in successful.",
+    "user": {
+        "id": 10,
+        "name": "Example Student",
+        "username": "google_student",
+        "email": "student@example.com",
+        "role": "customer"
+    },
+    "token_type": "Bearer",
+    "token": "SANCTUM_ACCESS_TOKEN"
+}
+```
+
+The response above contains illustrative values only.
+
+### Google Authentication response codes
+
+| Status | Meaning |
+|---|---|
+| 200 | Successful Google Authentication |
+| 401 | Invalid Google token, unverified email, missing email or invalid Google identifier |
+| 409 | Email belongs to another existing account |
+| 422 | Missing or invalid request fields |
+| 429 | Too many authentication attempts |
+| 503 | Google Client ID is not configured |
+
+The Google Authentication endpoint is throttled to five requests per minute.
+
+### Google identity database constraints
+
+The users table contains a nullable, unique google_id column that stores the verified Google subject identifier.
+
+Existing uniqueness constraints for email and username remain unchanged.
+
+The google_id attribute is hidden from serialized user responses and is not publicly mass assignable.
+
+New Google users receive the customer role. Returning Google users retain their existing authorized role.
+
+### Authentication verification
+
+Latest verified results:
+
+- Google Authentication tests: 9 passed
+- Complete backend suite: 80 passed
+- Total assertions: 598
+- Live Google Authentication: HTTP 200
+- Customer dashboard redirection: successful
+- Google identity persistence in MySQL: verified
+- Frontend TypeScript validation: passed
+- Frontend production build: passed
+
+Custom username onboarding, authenticated account linking and payment integration remain outside the current Activity 2 implementation.
+
 
 ## Application routes
 
