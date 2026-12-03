@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { USE_MOCK, apiRequest } from "@/lib/api";
+import { ApiError, USE_MOCK, apiRequest } from "@/lib/api";
 import { mockLogin, mockRegister } from "@/lib/mock-auth";
 
 export type Role = "customer" | "vendor" | "runner" | "admin";
@@ -22,6 +22,7 @@ type ApiUser = {
   canteen_id?: number;
 };
 type LoginResponse = { message?: string; user: ApiUser; token?: string };
+type GoogleLoginResponse = { message?: string; user: ApiUser; token: string };
 type RegisterInput = {
   name: string;
   username: string;
@@ -36,6 +37,7 @@ type AuthContextValue = {
   token: string | null;
   ready: boolean;
   login: (username: string, password: string) => Promise<User>;
+  googleLogin: (idToken: string) => Promise<User>;
   register: (input: RegisterInput) => Promise<void>;
   signOut: () => Promise<void>;
 };
@@ -127,6 +129,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [saveSession]
   );
 
+  const googleLogin = useCallback(
+    async (idToken: string) => {
+      const data = await apiRequest<GoogleLoginResponse>("/api/auth/google", {
+        method: "POST",
+        body: { id_token: idToken },
+      });
+      if (!data.token) {
+        throw new ApiError("Google sign-in did not return an access token.", 500);
+      }
+      const signedInUser = toUser(data.user);
+      saveSession(signedInUser, data.token);
+      return signedInUser;
+    },
+    [saveSession]
+  );
+
   const register = useCallback(async (input: RegisterInput) => {
     if (USE_MOCK) await mockRegister(input);
     else await apiRequest("/api/register", { method: "POST", body: input });
@@ -145,7 +163,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [token, clearSession]);
 
   return (
-    <AuthContext.Provider value={{ user, token, ready, login, register, signOut }}>
+    <AuthContext.Provider value={{ user, token, ready, login, googleLogin, register, signOut }}>
       {children}
     </AuthContext.Provider>
   );
