@@ -8,10 +8,19 @@ This document records the Laravel API contract implemented on `feature/backend-a
 |---|---|---|---|---|
 | POST | `/register` | Public; throttled | `{ name, username, email, password, password_confirmation }` | `201 { success, message, user, token }`; role is assigned as `customer` by the server |
 | POST | `/login` | Public; throttled | `{ login, password }`; `login` accepts username or email | `200 { success, message, user, token_type: "Bearer", token }` |
+| POST | `/auth/google` | Public; throttled | `{ id_token }`; Google Identity Services credential | `200 { success, message, user, token_type: "Bearer", token }` |
 | GET | `/user` | Authenticated | Bearer token | `200 { success, user: { id, name, username, email, role } }` |
 | POST | `/logout` | Authenticated | Bearer token | `200 { success, message }`; revokes the current token |
 
-Registration validates usernames to 5–30 letters, numbers, or underscores. Passwords must be confirmed and contain at least eight characters, including lowercase, uppercase, a digit, and a special character. Validation failures return HTTP `422` with `message` and field-level `errors`; invalid credentials return `401`; unauthenticated requests return `401`; disallowed roles return `403`; throttling returns `429`.
+Registration validates usernames to 5–30 letters, numbers, or underscores. Passwords must be confirmed and contain at least eight characters, including lowercase, uppercase, a digit, and a special character. Validation failures return HTTP `422` with `message` and field-level `errors`; invalid credentials or Google tokens return `401`; an unverified or missing Google email returns `401`; missing Google client configuration returns `503`; unauthenticated requests return `401`; disallowed roles return `403`; throttling returns `429`.
+
+### Google Identity Services setup
+
+Set the same Google Web Client ID in the backend's `backend/.env` as `GOOGLE_CLIENT_ID` and the frontend's `frontend/.env.local` as `NEXT_PUBLIC_GOOGLE_CLIENT_ID`. The repository includes blank examples in `backend/.env.example` and `frontend/.env.example`; copy the values into local environment files and keep those files out of source control. Restart Laravel and Next.js after changing them.
+
+In Google Cloud Console, configure the Web OAuth client with the frontend's authorized JavaScript origin, such as `http://localhost:3000` (also add `http://127.0.0.1:3000` if you use that host). This flow does not use a Google client secret or redirect URI. The browser loads Google's Identity Services button, posts its ID token to Laravel, and never stores the Google token.
+
+`POST /auth/google` accepts `{ "id_token": "<Google ID token>" }`. Laravel verifies the signature, issuer, expiry, and audience against `GOOGLE_CLIENT_ID`, then requires a verified email. It finds existing users by normalized email without changing their role. New users receive the safe `customer` role, a generated unique username, and a random local password. The response uses the same user fields and Sanctum bearer token contract as password login. The frontend saves that session through the existing auth provider, so refresh, logout, and role dashboard routing use the same behavior as password sign-in.
 
 ## Application routes
 
