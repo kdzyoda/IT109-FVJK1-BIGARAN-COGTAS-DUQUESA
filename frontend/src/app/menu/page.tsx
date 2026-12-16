@@ -69,15 +69,22 @@ export default function MenuPage() {
                 className="gap-0 overflow-hidden py-0 shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg"
               >
                 <CardContent className="p-0">
-                  <div className="relative grid h-40 place-items-center bg-muted text-sm text-muted-foreground">
-                    {m.image ? (
+                  {/* Photo box matches the shape of the photos, so almost nothing is cropped */}
+                  <div className="relative aspect-[6/5] overflow-hidden bg-muted">
+                    {/* Emoji sits behind the photo and shows if there is no photo or it fails to load */}
+                    <span className="absolute inset-0 grid place-items-center text-4xl">🍽️</span>
+                    {m.image && (
                       <img
                         src={m.image}
                         alt={m.name}
-                        className={`h-full w-full object-cover ${m.available ? "" : "opacity-50"}`}
+                        loading="lazy"
+                        onError={(e) => {
+                          e.currentTarget.style.display = "none";
+                        }}
+                        className={`absolute inset-0 h-full w-full object-cover ${
+                          m.available ? "" : "opacity-50"
+                        }`}
                       />
-                    ) : (
-                      <span className="text-4xl">🍽️</span>
                     )}
                     {!m.available && (
                       <span className="t-nav absolute left-3 top-3 rounded-full bg-black/70 px-3 py-1 text-xs text-white">

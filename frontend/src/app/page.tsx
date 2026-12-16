@@ -1,19 +1,25 @@
+/* eslint-disable @next/next/no-img-element */
 import Link from "next/link";
 import { Navbar } from "@/components/navbar";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { canteens as allCanteens, menuItems } from "@/lib/menu-data";
 
-const canteens = [
-  { name: "Main Canteen Grill", note: "Rice meals and grilled favorites" },
-  { name: "CCIS Snack Hub", note: "Quick bites and drinks" },
-  { name: "Library Cafe", note: "Coffee, pastries and light meals" },
-];
+const canteens = allCanteens.filter((c) => c.active);
 
-const dishes = [
-  { name: "Chicken Adobo Rice", desc: "Tender chicken in soy and vinegar with garlic rice.", price: 85 },
-  { name: "Pork Sisig", desc: "Sizzling chopped pork with onions, chili and egg.", price: 120 },
-  { name: "Iced Calamansi Juice", desc: "Fresh calamansi, cold and refreshing.", price: 35 },
-];
+// Popular dishes come from the shared menu data (1 = Chicken Adobo Rice, 2 = Pork Sisig, 6 = Iced Calamansi Juice)
+const POPULAR_IDS = [1, 2, 6];
+const dishes = menuItems.filter((m) => POPULAR_IDS.includes(m.id));
+
+// "Main Canteen Grill" -> "MC" (used only when a canteen has no logo)
+function initials(name: string) {
+  return name
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0].toUpperCase())
+    .join("");
+}
 
 export default function Home() {
   return (
@@ -47,10 +53,24 @@ export default function Home() {
           <h2 className="t-section text-3xl text-primary">Campus canteens</h2>
           <div className="mt-6 grid gap-5 md:grid-cols-3">
             {canteens.map((c) => (
-              <Card key={c.name}>
+              <Card key={c.id}>
                 <CardContent className="space-y-1 pt-6">
-                  <div className="grid h-24 place-items-center rounded-lg bg-muted text-sm text-muted-foreground">
-                    Canteen logo
+                  <div className="grid place-items-center">
+                    {c.logo ? (
+                      <img
+                        src={c.logo}
+                        alt={`${c.name} logo`}
+                        loading="lazy"
+                        className="h-40 w-40 object-contain"
+                      />
+                    ) : (
+                      <div
+                        className="grid h-40 w-40 place-items-center rounded-full"
+                        style={{ background: "linear-gradient(135deg, #5a0d0d 0%, #7a1414 100%)" }}
+                      >
+                        <span className="t-brand text-4xl text-secondary">{initials(c.name)}</span>
+                      </div>
+                    )}
                   </div>
                   <h3 className="t-food pt-3 text-lg">{c.name}</h3>
                   <p className="t-desc text-sm text-muted-foreground">{c.note}</p>
@@ -65,10 +85,18 @@ export default function Home() {
           <p className="t-promo mt-1 text-primary/80">Student favorites</p>
           <div className="mt-6 grid gap-5 md:grid-cols-3">
             {dishes.map((d) => (
-              <Card key={d.name}>
+              <Card key={d.id}>
                 <CardContent className="space-y-1 pt-6">
-                  <div className="grid h-32 place-items-center rounded-lg bg-muted text-sm text-muted-foreground">
-                    Food photo
+                  <div className="relative aspect-6/5 overflow-hidden rounded-lg bg-muted">
+                    <span className="absolute inset-0 grid place-items-center text-4xl">🍽️</span>
+                    {d.image && (
+                      <img
+                        src={d.image}
+                        alt={d.name}
+                        loading="lazy"
+                        className="absolute inset-0 h-full w-full object-cover"
+                      />
+                    )}
                   </div>
                   <h3 className="t-food pt-3 text-lg">{d.name}</h3>
                   <p className="t-desc text-sm text-muted-foreground">{d.desc}</p>
