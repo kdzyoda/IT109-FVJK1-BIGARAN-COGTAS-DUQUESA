@@ -39,4 +39,28 @@ return [
         'client_id' => env('GOOGLE_CLIENT_ID'),
     ],
 
+    'paymongo' => [
+        'secret_key' => env('PAYMONGO_SECRET_KEY'),
+        'webhook_secret' => env('PAYMONGO_WEBHOOK_SECRET'),
+        'success_url' => env('PAYMONGO_SUCCESS_URL', 'http://localhost:3000/dashboard/customer?payment=success'),
+        'cancel_url' => env('PAYMONGO_CANCEL_URL', 'http://localhost:3000/dashboard/customer?payment=cancelled'),
+    ],
+
+    'cloudinary' => [
+        'cloud_name' => env('CLOUDINARY_CLOUD_NAME'),
+        'api_key' => env('CLOUDINARY_API_KEY'),
+        'api_secret' => env('CLOUDINARY_API_SECRET'),
+        'upload_preset' => env('CLOUDINARY_UPLOAD_PRESET'),
+    ],
+
+    'supabase_storage' => [
+        'url' => env('SUPABASE_URL'),
+        'service_key' => env('SUPABASE_SERVICE_ROLE_KEY'),
+        'bucket' => env('SUPABASE_STORAGE_BUCKET', 'paddlergo-media'),
+    ],
+
+    'paddlergo' => [
+        'delivery_fee_centavos' => (int) env('PADDLERGO_DELIVERY_FEE_CENTAVOS', 1000),
+    ],
+
 ];

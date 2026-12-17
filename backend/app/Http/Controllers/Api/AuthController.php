@@ -54,7 +54,19 @@ class AuthController extends Controller
                 'confirmed',
                 'regex:/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z\d]).{8,}$/',
             ],
+
+            'captcha_token' => ['sometimes', 'nullable', 'string'],
+            'captcha_answer' => ['sometimes', 'nullable', 'integer'],
         ]);
+
+        if ($request->has('captcha_token') || filter_var(env('CAPTCHA_REQUIRED', false), FILTER_VALIDATE_BOOLEAN)) {
+            if (! CaptchaController::verify($request->input('captcha_token'), $request->input('captcha_answer'))) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Invalid or expired CAPTCHA answer.',
+                ], 422);
+            }
+        }
 
         // 2. Create user using only mass-assignable attributes.
         $user = new User([
@@ -110,7 +122,19 @@ class AuthController extends Controller
                 'string',
                 'max:255',
             ],
+
+            'captcha_token' => ['sometimes', 'nullable', 'string'],
+            'captcha_answer' => ['sometimes', 'nullable', 'integer'],
         ]);
+
+        if ($request->has('captcha_token') || filter_var(env('CAPTCHA_REQUIRED', false), FILTER_VALIDATE_BOOLEAN)) {
+            if (! CaptchaController::verify($request->input('captcha_token'), $request->input('captcha_answer'))) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Invalid or expired CAPTCHA answer.',
+                ], 422);
+            }
+        }
 
         // 2. Find user using username OR email.
         $user = User::where('username', $validated['login'])
@@ -126,6 +150,14 @@ class AuthController extends Controller
                 'success' => false,
                 'message' => 'Invalid login credentials.',
             ], 401);
+        }
+
+        // Prevent deactivated accounts from logging in.
+        if ($user->is_active === false) {
+            return response()->json([
+                'success' => false,
+                'message' => 'This account has been deactivated.',
+            ], 403);
         }
 
         // 4. Generate Sanctum authentication token.

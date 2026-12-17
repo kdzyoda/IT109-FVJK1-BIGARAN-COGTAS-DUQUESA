@@ -7,6 +7,7 @@ use App\Models\Canteen;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\Rule;
 
 class CanteenController extends Controller
@@ -27,15 +28,27 @@ class CanteenController extends Controller
         ]);
     }
 
+    private function bumpCanteenCache(): void
+    {
+        $version = (int) Cache::get('canteens:active:version', 1);
+        Cache::forever('canteens:active:version', $version + 1);
+    }
+
     /**
      * List active canteens for authenticated users.
      */
-    public function active(): JsonResponse
+    public function active(Request $request): JsonResponse
     {
-        $canteens = Canteen::with('campusLocation:id,name,location_type')
-            ->where('status', 'active')
-            ->latest()
-            ->paginate(15);
+        $version = (int) Cache::get('canteens:active:version', 1);
+        $page = max(1, (int) $request->query('page', 1));
+        $cacheKey = "canteens:active:v{$version}:page:{$page}";
+
+        $canteens = Cache::remember($cacheKey, now()->addMinutes(5), function () {
+            return Canteen::with('campusLocation:id,name,location_type')
+                ->where('status', 'active')
+                ->latest()
+                ->paginate(15);
+        });
 
         return response()->json([
             'success' => true,
@@ -169,10 +182,14 @@ class CanteenController extends Controller
             'physical_address' => [
                 'sometimes', 'nullable', 'string', 'max:255',
             ],
+            'logo_url' => [
+                'sometimes', 'nullable', 'url:http,https', 'max:255',
+            ],
         ]);
 
         $canteen->fill($validated);
         $canteen->save();
+        $this->bumpCanteenCache();
 
         return response()->json([
             'success' => true,
@@ -200,6 +217,7 @@ class CanteenController extends Controller
         $canteen->approved_by = $request->user()->id;
         $canteen->approved_at = now();
         $canteen->save();
+        $this->bumpCanteenCache();
 
         return response()->json([
             'success' => true,
@@ -223,6 +241,7 @@ class CanteenController extends Controller
 
         $canteen->status = 'inactive';
         $canteen->save();
+        $this->bumpCanteenCache();
 
         return response()->json([
             'success' => true,
