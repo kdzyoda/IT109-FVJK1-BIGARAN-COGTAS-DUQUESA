@@ -51,8 +51,8 @@ function toUser(u: ApiUser): User {
   return {
     id: u.id,
     username: u.username,
-    name: u.name ?? u.username,
     email: u.email,
+    name: u.name ?? u.username,
     role: u.role === "deliveryperson" ? "runner" : u.role,
     canteenId: u.canteen_id,
   };
