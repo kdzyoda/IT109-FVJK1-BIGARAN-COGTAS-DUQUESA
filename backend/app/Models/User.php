@@ -21,7 +21,23 @@ class User extends Authenticatable
         'email',
         'password',
         'username',
+        'is_active',
+        'psgc_region_code',
+        'psgc_region_name',
+        'psgc_province_code',
+        'psgc_province_name',
+        'psgc_city_code',
+        'psgc_city_name',
+        'psgc_barangay_code',
+        'psgc_barangay_name',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'is_active' => 'boolean',
+        ];
+    }
 
     /**
      * Attributes hidden from JSON responses.

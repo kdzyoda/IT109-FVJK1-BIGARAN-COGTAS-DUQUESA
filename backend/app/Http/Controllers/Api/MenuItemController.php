@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Canteen;
 use App\Models\MenuItem;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\Rule;
 
 class MenuItemController extends Controller
@@ -36,7 +37,13 @@ class MenuItemController extends Controller
         ]);
     }
 
-    public function available(Canteen $canteen)
+    private function bumpMenuCache(int $canteenId): void
+    {
+        $version = (int) Cache::get("menu:canteen:{$canteenId}:version", 1);
+        Cache::forever("menu:canteen:{$canteenId}:version", $version + 1);
+    }
+
+    public function available(Request $request, Canteen $canteen)
     {
         abort_unless(
             $canteen->status === 'active',
@@ -44,17 +51,23 @@ class MenuItemController extends Controller
             'Canteen is not available.'
         );
 
-        $items = $canteen->menuItems()
-            ->where('availability_status', 'available')
-            ->where(function ($query) {
-                $query->whereNull('category_id')
-                    ->orWhereHas('category', function ($category) {
-                        $category->where('is_active', true);
-                    });
-            })
-            ->with('category')
-            ->orderBy('name')
-            ->paginate(15);
+        $version = (int) Cache::get("menu:canteen:{$canteen->id}:version", 1);
+        $page = max(1, (int) $request->query('page', 1));
+        $cacheKey = "menu:canteen:{$canteen->id}:v{$version}:page:{$page}";
+
+        $items = Cache::remember($cacheKey, now()->addMinutes(5), function () use ($canteen) {
+            return $canteen->menuItems()
+                ->where('availability_status', 'available')
+                ->where(function ($query) {
+                    $query->whereNull('category_id')
+                        ->orWhereHas('category', function ($category) {
+                            $category->where('is_active', true);
+                        });
+                })
+                ->with('category')
+                ->orderBy('name')
+                ->paginate(15);
+        });
 
         return response()->json([
             'success' => true,
@@ -90,6 +103,7 @@ class MenuItemController extends Controller
         ]);
 
         $item = $canteen->menuItems()->create($validated);
+        $this->bumpMenuCache($canteen->id);
 
         return response()->json([
             'success' => true,
@@ -133,6 +147,7 @@ class MenuItemController extends Controller
         ]);
 
         $item->update($validated);
+        $this->bumpMenuCache($item->canteen_id);
 
         return response()->json([
             'success' => true,
@@ -148,6 +163,7 @@ class MenuItemController extends Controller
         $item->update([
             'availability_status' => 'unavailable',
         ]);
+        $this->bumpMenuCache($item->canteen_id);
 
         return response()->json([
             'success' => true,

@@ -1,11 +1,17 @@
 <?php
 
+use App\Http\Controllers\Api\CampusLocationController;
+use App\Http\Controllers\Api\CaptchaController;
 use App\Http\Controllers\Api\DeliveryJobController;
 use App\Http\Controllers\Api\CartController;
 use App\Http\Controllers\Api\MenuCategoryController;
 use App\Http\Controllers\Api\MenuItemController;
 use App\Http\Controllers\Api\CanteenController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\PayMongoWebhookController;
+use App\Http\Controllers\Api\PayoutController;
+use App\Http\Controllers\Api\ProfileController;
+use App\Http\Controllers\Api\UploadController;
 use App\Http\Controllers\Api\UserAddressController;
 use App\Http\Controllers\Api\OrderController;
 use Illuminate\Http\Request;
@@ -15,6 +21,11 @@ use Illuminate\Support\Facades\Route;
 // ==========================================
 // PUBLIC AUTHENTICATION ROUTES
 // ==========================================
+
+Route::get('/captcha', [CaptchaController::class, 'generate'])
+    ->middleware('throttle:30,1');
+
+Route::post('/webhooks/paymongo', [PayMongoWebhookController::class, 'handle']);
 
 Route::post('/register', [AuthController::class, 'register'])
     ->middleware('throttle:10,1');
@@ -50,6 +61,20 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Logout and revoke current token
     Route::post('/logout', [AuthController::class, 'logout']);
+
+    // User Profile & PSGC Address
+    Route::get('/profile', [ProfileController::class, 'show']);
+    Route::patch('/profile', [ProfileController::class, 'update']);
+    Route::patch('/profile/deactivate', [ProfileController::class, 'deactivate']);
+
+    // Campus Locations
+    Route::get('/campus-locations', [CampusLocationController::class, 'index']);
+    Route::post('/admin/campus-locations', [CampusLocationController::class, 'store'])
+        ->middleware('role:admin');
+
+    // Object Storage Uploads (Admin & Vendor)
+    Route::post('/uploads', [UploadController::class, 'store'])
+        ->middleware(['role:admin,vendor', 'throttle:20,1']);
 
 
     // ==========================================
@@ -248,6 +273,10 @@ Route::middleware('role:customer')->group(function () {
         OrderController::class, 'checkout'
     ]);
 
+    Route::post('/orders/{order}/verify-payment', [
+        OrderController::class, 'verifyPayment'
+    ])->whereNumber('order');
+
     Route::patch('/orders/{order}/cancel', [
         OrderController::class, 'cancel'
     ])->whereNumber('order');
@@ -317,6 +346,24 @@ Route::middleware('role:admin')
         Route::get('/{deliveryJob}', [
             DeliveryJobController::class, 'show'
         ])->whereNumber('deliveryJob');
+    });
+
+// ==========================================
+// PAYOUTS & REPORTS ROUTES
+// ==========================================
+
+Route::middleware('role:vendor')->group(function () {
+    Route::get('/vendor/payouts', [PayoutController::class, 'vendorPayouts']);
+});
+
+Route::middleware('role:admin')
+    ->prefix('admin')
+    ->group(function () {
+        Route::get('/reports/summary', [PayoutController::class, 'summary']);
+        Route::get('/payouts', [PayoutController::class, 'index']);
+        Route::post('/payouts', [PayoutController::class, 'store']);
+        Route::patch('/payouts/{payout}', [PayoutController::class, 'markPaid'])
+            ->whereNumber('payout');
     });
 
 

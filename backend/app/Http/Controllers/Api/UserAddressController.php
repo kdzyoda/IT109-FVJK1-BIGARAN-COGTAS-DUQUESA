@@ -42,7 +42,7 @@ class UserAddressController extends Controller
                 $required, 'required', 'string', 'max:150',
             ],
             'contact_number' => [
-                $required, 'required', 'string', 'max:30',
+                $required, 'required', 'string', 'regex:/^(09|\+639)\d{9}$/',
             ],
             'address_details' => [
                 $required, 'required', 'string', 'max:2000',

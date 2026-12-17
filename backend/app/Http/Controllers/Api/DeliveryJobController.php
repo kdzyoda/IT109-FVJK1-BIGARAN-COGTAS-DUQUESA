@@ -3,10 +3,14 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Mail\OrderStatusMail;
 use App\Models\DeliveryJob;
 use App\Models\Order;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 
 class DeliveryJobController extends Controller
 {
@@ -16,19 +20,25 @@ class DeliveryJobController extends Controller
 
     public function available(Request $request)
     {
-        $jobs = DeliveryJob::query()
-            ->where('status', 'available')
-            ->whereNull('deliveryperson_id')
-            ->whereHas('order', function ($query) {
-                $query->where('status', 'ready_for_pickup');
-            })
-            ->with([
-                'order:id,order_number,canteen_id,campus_location_id,delivery_fee,status,placed_at',
-                'order.canteen:id,name,physical_address',
-                'order.campusLocation:id,name',
-            ])
-            ->orderBy('created_at')
-            ->paginate(15);
+        $version = (int) Cache::get('delivery:jobs:version', 1);
+        $page = max(1, (int) $request->query('page', 1));
+        $cacheKey = "delivery:jobs:available:v{$version}:page:{$page}";
+
+        $jobs = Cache::remember($cacheKey, now()->addSeconds(60), function () {
+            return DeliveryJob::query()
+                ->where('status', 'available')
+                ->whereNull('deliveryperson_id')
+                ->whereHas('order', function ($query) {
+                    $query->where('status', 'ready_for_pickup');
+                })
+                ->with([
+                    'order:id,order_number,canteen_id,campus_location_id,delivery_fee,status,placed_at',
+                    'order.canteen:id,name,physical_address',
+                    'order.campusLocation:id,name',
+                ])
+                ->orderBy('created_at')
+                ->paginate(15);
+        });
 
         return response()->json([
             'success' => true,
@@ -104,6 +114,9 @@ class DeliveryJobController extends Controller
             ]);
         }, 3);
 
+        $version = (int) Cache::get('delivery:jobs:version', 1);
+        Cache::forever('delivery:jobs:version', $version + 1);
+
         return response()->json([
             'success' => true,
             'message' => 'Delivery job claimed successfully.',
@@ -170,12 +183,21 @@ class DeliveryJobController extends Controller
             ]);
 
             return $job->refresh()->load([
+                'order.customer',
                 'order.canteen',
                 'order.campusLocation',
                 'order.items',
                 'order.statusHistory',
             ]);
         }, 3);
+
+        try {
+            if ($job->order?->customer?->email) {
+                Mail::to($job->order->customer->email)->send(new OrderStatusMail($job->order, 'Out for Delivery'));
+            }
+        } catch (\Throwable $e) {
+            Log::warning('SMTP notification failed on pickup.', ['error' => $e->getMessage()]);
+        }
 
         return response()->json([
             'success' => true,
@@ -256,12 +278,21 @@ class DeliveryJobController extends Controller
             ]);
 
             return $job->refresh()->load([
+                'order.customer',
                 'order.canteen',
                 'order.campusLocation',
                 'order.items',
                 'order.statusHistory',
             ]);
         }, 3);
+
+        try {
+            if ($job->order?->customer?->email) {
+                Mail::to($job->order->customer->email)->send(new OrderStatusMail($job->order, 'Order Delivered'));
+            }
+        } catch (\Throwable $e) {
+            Log::warning('SMTP notification failed on deliver.', ['error' => $e->getMessage()]);
+        }
 
         return response()->json([
             'success' => true,

@@ -83,8 +83,8 @@ class OrderManagementTest extends TestCase
             ->assertJsonPath('success', true)
             ->assertJsonPath('data.status', 'pending')
             ->assertJsonPath('data.subtotal', '59.00')
-            ->assertJsonPath('data.delivery_fee', '0.00')
-            ->assertJsonPath('data.total_amount', '59.00')
+            ->assertJsonPath('data.delivery_fee', '10.00')
+            ->assertJsonPath('data.total_amount', '69.00')
             ->assertJsonCount(2, 'data.items');
 
         $orderId = $response->json('data.id');
@@ -93,7 +93,7 @@ class OrderManagementTest extends TestCase
             'id' => $orderId,
             'customer_id' => $customer->id,
             'canteen_id' => $canteen->id,
-            'total_amount' => 59.00,
+            'total_amount' => 69.00,
             'status' => 'pending',
         ]);
 
@@ -551,7 +551,7 @@ class OrderManagementTest extends TestCase
                 $originalRecipient
             )
             ->assertJsonPath('data.user_address_id', null)
-            ->assertJsonPath('data.total_amount', '44.00');
+            ->assertJsonPath('data.total_amount', '54.00');
 
         $this->assertDatabaseHas('order_items', [
             'id' => $orderItem->id,
