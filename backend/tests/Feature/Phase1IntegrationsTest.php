@@ -108,6 +108,82 @@ class Phase1IntegrationsTest extends TestCase
         Mail::assertSent(OrderStatusMail::class);
     }
 
+    public function test_paymongo_webhook_records_payment_failed(): void
+    {
+        config(['services.paymongo.webhook_secret' => 'whsec_test_secret']);
+
+        $customer = User::factory()->create(['role' => 'customer']);
+        $vendor = User::factory()->create(['role' => 'vendor']);
+        $location = $this->createCampusLocation();
+        $canteen = $this->createCanteen([
+            'vendor_id' => $vendor->id,
+            'campus_location_id' => $location->id,
+        ]);
+
+        $order = Order::create([
+            'order_number' => 'PG-FAIL-001',
+            'customer_id' => $customer->id,
+            'canteen_id' => $canteen->id,
+            'campus_location_id' => $location->id,
+            'recipient_name' => $customer->name,
+            'contact_number' => '09171234567',
+            'delivery_address' => 'CCIS Lobby',
+            'subtotal' => '50.00',
+            'delivery_fee' => '10.00',
+            'total_amount' => '60.00',
+            'status' => 'pending',
+            'placed_at' => now(),
+        ]);
+
+        \App\Models\Payment::create([
+            'order_id' => $order->id,
+            'provider' => 'paymongo',
+            'paymongo_checkout_id' => 'cs_fail_123',
+            'amount_centavos' => 6000,
+            'status' => 'pending',
+        ]);
+
+        $payload = json_encode([
+            'data' => [
+                'attributes' => [
+                    'type' => 'payment.failed',
+                    'data' => [
+                        'id' => 'pay_fail_999',
+                        'attributes' => [
+                            'metadata' => ['order_id' => (string) $order->id],
+                        ],
+                    ],
+                ],
+            ],
+        ]);
+
+        $ts = time();
+        $sig = hash_hmac('sha256', "{$ts}.{$payload}", 'whsec_test_secret');
+
+        $this->call(
+            'POST',
+            '/api/webhooks/paymongo',
+            [],
+            [],
+            [],
+            [
+                'CONTENT_TYPE' => 'application/json',
+                'HTTP_PAYMONGO_SIGNATURE' => "t={$ts},te={$sig}",
+            ],
+            $payload
+        )->assertOk();
+
+        $this->assertDatabaseHas('payments', [
+            'order_id' => $order->id,
+            'status' => 'failed',
+            'paymongo_payment_id' => 'pay_fail_999',
+        ]);
+        $this->assertDatabaseHas('orders', [
+            'id' => $order->id,
+            'status' => 'pending',
+        ]);
+    }
+
     public function test_object_storage_upload_enforces_rbac_and_uploads_to_cloudinary(): void
     {
         config([

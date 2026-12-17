@@ -29,7 +29,7 @@ class PayMongoWebhookController extends Controller
         }
 
         $eventType = (string) $request->input('data.attributes.type', '');
-        if (! in_array($eventType, ['checkout_session.payment.paid', 'payment.paid'], true)) {
+        if (! in_array($eventType, ['checkout_session.payment.paid', 'payment.paid', 'payment.failed'], true)) {
             return response()->json(['success' => true, 'message' => 'Event ignored.']);
         }
 
@@ -40,6 +40,42 @@ class PayMongoWebhookController extends Controller
             ?? $resource['attributes']['source']['type']
             ?? 'gcash');
         $metadataOrderId = $resource['attributes']['metadata']['order_id'] ?? null;
+
+        if ($eventType === 'payment.failed') {
+            DB::transaction(function () use ($checkoutId, $paymentId, $metadataOrderId) {
+                $payment = Payment::query()
+                    ->when($checkoutId !== '', fn ($q) => $q->where('paymongo_checkout_id', $checkoutId))
+                    ->when($checkoutId === '' && $metadataOrderId, fn ($q) => $q->where('order_id', $metadataOrderId))
+                    ->lockForUpdate()
+                    ->first();
+
+                if (! $payment && $metadataOrderId) {
+                    $payment = Payment::where('order_id', $metadataOrderId)->lockForUpdate()->first();
+                }
+
+                if ($payment && $payment->status !== 'paid') {
+                    $payment->update([
+                        'status' => 'failed',
+                        'paymongo_payment_id' => $paymentId ?: $payment->paymongo_payment_id,
+                    ]);
+
+                    $order = Order::whereKey($payment->order_id)->first();
+                    if ($order) {
+                        $order->statusHistory()->create([
+                            'changed_by' => $order->customer_id,
+                            'previous_status' => $order->status,
+                            'new_status' => $order->status,
+                            'remarks' => 'Payment failed on PayMongo.',
+                        ]);
+                    }
+                }
+            }, 3);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Payment failure recorded.',
+            ]);
+        }
 
         $order = DB::transaction(function () use ($checkoutId, $paymentId, $paymentMethod, $metadataOrderId) {
             $payment = Payment::query()
