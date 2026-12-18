@@ -1,25 +1,38 @@
+
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   CaptchaValue,
   MathCaptcha,
 } from "@/components/math-captcha";
 import { useAuth } from "@/components/auth-provider";
 import { useCart } from "@/components/cart-provider";
+import { apiRequest } from "@/lib/api";
 import { useOrders } from "@/components/orders-provider";
-import { DELIVERY_FEE } from "@/lib/menu-data";
+import { DeliveryAddressForm, type UserAddress } from "@/components/delivery-address-form";
 
-const DROP_OFF_RE = /^[A-Za-z0-9 .,#'-]{3,60}$/;
+type ApiResponse<T> = {
+  success: boolean;
+  message?: string;
+  data: T;
+};
 
-const newOrderId = () =>
-  `PG-${Date.now().toString().slice(-6)}`;
+type CheckoutResponse = {
+  success: boolean;
+  message: string;
+  checkout_url: string | null;
+  data: {
+    id: number;
+    order_number: string;
+    status: string;
+  };
+};
 
 function CartIcon({
   className = "h-6 w-6",
@@ -80,92 +93,143 @@ function EmptyCart() {
 export function CartPanel() {
   const router = useRouter();
 
-  const { user } = useAuth();
+  const { user, token, ready } = useAuth();
 
   const {
     lines,
     count,
     subtotal,
+    deliveryFee,
     increase,
     decrease,
     clear,
+    refresh,
+    loading,
   } = useCart();
 
-  const { addOrder } = useOrders();
+  const [addresses, setAddresses] = useState<UserAddress[]>([]);
+  const [selectedAddress, setSelectedAddress] = useState("");
+  const [addressLoading, setAddressLoading] = useState(true);
 
-  const [dropOff, setDropOff] = useState("");
-  const [dropOffError, setDropOffError] = useState("");
-
-  const [captcha, setCaptcha] = useState<CaptchaValue>({
-    token: "",
-    answer: "",
-    ok: false,
-  });
-
-  const [resetKey, setResetKey] = useState(0);
+  const { refreshOrders } = useOrders();
+  const [addingAddress, setAddingAddress] = useState(false);
+  const [captcha, setCaptcha] = useState<CaptchaValue | null>(null);
   const [placing, setPlacing] = useState(false);
 
   const total =
-    subtotal + (count > 0 ? DELIVERY_FEE : 0);
+    subtotal + (count > 0 ? deliveryFee : 0);
 
-  function placeOrder() {
+  useEffect(() => {
+    if (!ready || !token || user?.role !== "customer") {
+      return;
+    }
+
+    let active = true;
+
+    async function loadAddresses() {
+      try {
+        const response = await apiRequest<
+          ApiResponse<UserAddress[]>
+        >("/api/addresses", { token });
+
+        if (!active) return;
+
+        setAddresses(response.data);
+
+        const defaultAddress = response.data.find(
+          (address) => address.is_default
+        );
+
+        setSelectedAddress(
+          String(defaultAddress?.id ?? response.data[0]?.id ?? "")
+        );
+      } catch (error) {
+        if (active) {
+          toast.error(
+            error instanceof Error
+              ? error.message
+              : "Unable to load delivery addresses."
+          );
+        }
+      } finally {
+        if (active) setAddressLoading(false);
+      }
+    }
+
+    void loadAddresses();
+
+    return () => {
+      active = false;
+    };
+  }, [ready, token, user?.role]);
+
+  async function placeOrder() {
     if (
+      !token ||
       !user ||
       user.role !== "customer" ||
       !lines.length ||
-      placing
+      placing ||
+      loading
     ) {
       return;
     }
 
-    if (!DROP_OFF_RE.test(dropOff.trim())) {
-      setDropOffError(
-        "Enter your building and room (3-60 letters, numbers or . , # ' -)."
-      );
+    if (!selectedAddress) {
+      toast.error("Please select a delivery address.");
       return;
     }
 
-    setDropOffError("");
-
-    if (!captcha.ok) {
+    if (!captcha) {
       toast.error("Please answer the CAPTCHA correctly.");
       return;
     }
 
     setPlacing(true);
 
-    const id = newOrderId();
+    try {
+      const response = await apiRequest<CheckoutResponse>(
+        "/api/orders/checkout",
+        {
+          method: "POST",
+          token,
+          body: {
+            ...captcha,
+            user_address_id: Number(selectedAddress),
+          },
+        }
+      );
 
-    // New orders wait for vendor acceptance.
-    addOrder({
-      id,
-      customer: user.name,
-      canteenId: lines[0].canteenId,
-      items: lines
-        .map((l) => `${l.qty}× ${l.name}`)
-        .join(", "),
-      subtotal,
-      runnerFee: DELIVERY_FEE,
-      dropOff: dropOff.trim(),
-      status: "Pending",
-    });
+      // Laravel has already cleared the database cart.
+      await Promise.all([refresh(), refreshOrders()]);
+      setCaptcha(null);
 
-    clear();
-    setDropOff("");
-    setResetKey((k) => k + 1);
-    setPlacing(false);
+      toast.success(
+        `Order ${response.data.order_number} placed successfully!`
+      );
 
-    toast.success(
-      `Order ${id} placed! Waiting for vendor acceptance.`
-    );
+      // Redirect to PayMongo when payment is configured.
+      if (response.checkout_url) {
+        window.location.assign(response.checkout_url);
+        return;
+      }
 
-    router.push("/dashboard/customer");
+      router.push("/dashboard/customer");
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Unable to place your order."
+      );
+    } finally {
+      setPlacing(false);
+    }
   }
 
   return (
     <aside className="h-fit overflow-hidden rounded-2xl bg-primary p-1 shadow-md">
 
-      {/* MAROON CART HEADER */}
+      {/* CART HEADER */}
 
       <div className="flex items-center gap-3 px-5 py-4 text-white">
         <CartIcon className="h-7 w-7" />
@@ -175,10 +239,15 @@ export function CartPanel() {
         </h2>
       </div>
 
-      {/* WHITE CART CONTENT */}
+      {/* CART CONTENT */}
 
       <div className="rounded-xl bg-white text-foreground">
-        {lines.length === 0 ? (
+
+        {loading ? (
+          <div className="p-8 text-center text-sm text-muted-foreground">
+            Loading your cart...
+          </div>
+        ) : lines.length === 0 ? (
           <EmptyCart />
         ) : (
           <div className="p-4 sm:p-5">
@@ -186,23 +255,29 @@ export function CartPanel() {
             {/* CART ITEMS */}
 
             <ul className="divide-y divide-border/60">
-              {lines.map((l) => (
+              {lines.map((line) => (
                 <li
-                  key={l.id}
+                  key={line.id}
                   className="flex items-center justify-between gap-3 py-4 first:pt-0"
                 >
                   <div className="min-w-0">
                     <p className="t-food text-sm">
-                      {l.name}
+                      {line.name}
                     </p>
 
                     <p className="t-desc mt-1 text-xs text-muted-foreground">
-                      ₱{l.price} each
+                      ₱{line.price.toFixed(2)} each
                     </p>
 
                     <p className="t-price mt-1 text-sm text-primary">
-                      ₱{l.price * l.qty}
+                      ₱{(line.price * line.qty).toFixed(2)}
                     </p>
+
+                    {!line.available && (
+                      <p className="mt-1 text-xs text-destructive">
+                        Currently unavailable
+                      </p>
+                    )}
                   </div>
 
                   {/* QUANTITY CONTROLS */}
@@ -211,22 +286,24 @@ export function CartPanel() {
                     <Button
                       size="icon-sm"
                       variant="outline"
-                      aria-label={`Decrease ${l.name} quantity`}
+                      aria-label={`Decrease ${line.name} quantity`}
                       className="border-border bg-white text-primary"
-                      onClick={() => decrease(l.id)}
+                      disabled={placing}
+                      onClick={() => void decrease(line.id)}
                     >
                       −
                     </Button>
 
                     <span className="t-nav w-5 text-center text-sm">
-                      {l.qty}
+                      {line.qty}
                     </span>
 
                     <Button
                       size="icon-sm"
                       variant="secondary"
-                      aria-label={`Increase ${l.name} quantity`}
-                      onClick={() => increase(l.id)}
+                      aria-label={`Increase ${line.name} quantity`}
+                      disabled={placing || !line.available}
+                      onClick={() => void increase(line.id)}
                     >
                       +
                     </Button>
@@ -244,7 +321,7 @@ export function CartPanel() {
                 </span>
 
                 <span className="t-nav">
-                  ₱{subtotal}
+                  ₱{subtotal.toFixed(2)}
                 </span>
               </div>
 
@@ -254,7 +331,7 @@ export function CartPanel() {
                 </span>
 
                 <span className="t-nav">
-                  ₱{DELIVERY_FEE}
+                  ₱{deliveryFee.toFixed(2)}
                 </span>
               </div>
 
@@ -264,7 +341,7 @@ export function CartPanel() {
                 </span>
 
                 <span className="t-price text-2xl text-primary">
-                  ₱{total}
+                  ₱{total.toFixed(2)}
                 </span>
               </div>
             </div>
@@ -289,44 +366,109 @@ export function CartPanel() {
             ) : (
               <>
 
-                {/* MANUAL CAMPUS DELIVERY ADDRESS */}
+                {/* SAVED DELIVERY ADDRESS */}
 
                 <div className="mt-5 space-y-2">
-                  <Label
-                    htmlFor="dropoff"
-                    className="t-nav text-primary"
+                  <label
+                    htmlFor="delivery-address"
+                    className="t-nav text-sm text-primary"
                   >
-                    Drop-off (building / room)
-                  </Label>
+                    Delivery address
+                  </label>
 
-                  <Input
-                    id="dropoff"
-                    value={dropOff}
-                    onChange={(e) => {
-                      setDropOff(e.target.value);
-
-                      if (dropOffError) {
-                        setDropOffError("");
-                      }
-                    }}
-                    placeholder="e.g. CCIS Building, Room 204"
-                    className="h-11 rounded-lg border-border bg-background text-foreground"
-                    maxLength={60}
-                    aria-invalid={!!dropOffError}
-                  />
-
-                  {dropOffError && (
-                    <p className="text-xs text-destructive">
-                      {dropOffError}
+                  {addressLoading ? (
+                    <p className="text-sm text-muted-foreground">
+                      Loading saved addresses...
                     </p>
+                  ) : addresses.length > 0 ? (
+                    <>
+                      <select
+                        id="delivery-address"
+                        value={selectedAddress}
+                        onChange={(event) =>
+                          setSelectedAddress(event.target.value)
+                        }
+                        className="h-12 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+                      >
+                        {addresses.map((address) => (
+                          <option
+                            key={address.id}
+                            value={address.id}
+                          >
+                            {address.label}
+                            {address.is_default ? " (Default)" : ""}
+                          </option>
+                        ))}
+                      </select>
+
+                      {(() => {
+                        const address = addresses.find(
+                          (item) =>
+                            String(item.id) === selectedAddress
+                        );
+
+                        if (!address) return null;
+
+                        return (
+                          <div className="rounded-lg border border-border bg-background p-3 text-xs">
+                            <p className="font-semibold">
+                              {address.recipient_name}
+                            </p>
+
+                            <p className="mt-1 text-muted-foreground">
+                              {address.campus_location?.name ??
+                                "Campus location"}
+                              {" - "}
+                              {address.address_details}
+                            </p>
+
+                            <p className="mt-1 text-muted-foreground">
+                              {address.contact_number}
+                            </p>
+
+                            {address.delivery_instructions && (
+                              <p className="mt-1 text-muted-foreground">
+                                Instructions: {address.delivery_instructions}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </>
+                  ) : (
+                    <div className="rounded-lg border border-dashed border-border bg-background p-4">
+                      <p className="text-sm font-medium text-foreground">
+                        No saved delivery addresses.
+                      </p>
+
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Add a delivery address before placing your order.
+                      </p>
+                    </div>
                   )}
                 </div>
+
+                {addingAddress ? (
+                  <DeliveryAddressForm
+                    onCancel={() => setAddingAddress(false)}
+                    onSave={(address) => {
+                      setAddresses((previous) => [address, ...previous.map((item) =>
+                        address.is_default ? { ...item, is_default: false } : item
+                      )]);
+                      setSelectedAddress(String(address.id));
+                      setAddingAddress(false);
+                      toast.success("Delivery address saved");
+                    }}
+                  />
+                ) : (
+                  <Button variant="outline" className="mt-2 w-full" disabled={placing || addressLoading}
+                    onClick={() => setAddingAddress(true)}>Add delivery address</Button>
+                )}
 
                 {/* CAPTCHA */}
 
                 <div className="mt-4 rounded-xl border border-border bg-background p-3">
                   <MathCaptcha
-                    resetKey={resetKey}
                     onChange={setCaptcha}
                   />
                 </div>
@@ -336,8 +478,17 @@ export function CartPanel() {
                 <Button
                   className="mt-5 h-11 w-full rounded-xl"
                   variant="secondary"
-                  disabled={placing}
-                  onClick={placeOrder}
+                  disabled={
+                    placing ||
+                    loading ||
+                    addressLoading ||
+                    addingAddress ||
+                    !captcha ||
+                    !addresses.length ||
+                    !selectedAddress ||
+                    lines.some((line) => !line.available)
+                  }
+                  onClick={() => void placeOrder()}
                 >
                   {placing
                     ? "Placing order..."
@@ -351,10 +502,8 @@ export function CartPanel() {
             <Button
               className="mt-2 w-full rounded-xl text-primary hover:bg-background hover:text-primary"
               variant="ghost"
-              onClick={() => {
-                clear();
-                toast.info("Cart cleared");
-              }}
+              disabled={placing}
+              onClick={() => void clear()}
             >
               Clear cart
             </Button>

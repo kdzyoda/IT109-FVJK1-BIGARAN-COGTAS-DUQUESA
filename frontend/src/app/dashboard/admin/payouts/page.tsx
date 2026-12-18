@@ -1,5 +1,6 @@
 "use client";
 
+import { PayoutRecords } from "@/components/payout-records";
 import { DashboardShell } from "@/components/dashboard-shell";
 import { useOrders } from "@/components/orders-provider";
 import { useMenu } from "@/components/menu-provider";
@@ -31,15 +32,17 @@ function PayoutsContent() {
     .reduce((sum, o) => sum + o.runnerFee, 0);
 
   const runners = Array.from(
-    new Set(claimed.map((o) => o.runner as string))
-  ).map((name) => {
-    const mine = claimed.filter((o) => o.runner === name);
+    new Set(claimed.map((o) => o.runnerId))
+  ).map((id) => {
+    const mine = claimed.filter((o) => o.runnerId === id);
+    const name = mine[0].runner;
 
     const completed = mine.filter(
       (o) => o.status === "Delivered"
     );
 
     return {
+      id,
       name,
       claimed: mine.length,
       completed: completed.length,
@@ -92,6 +95,8 @@ function PayoutsContent() {
           </article>
         ))}
       </section>
+
+      <PayoutRecords />
 
       {/* VENDOR PAYOUTS */}
 
@@ -191,7 +196,7 @@ function PayoutsContent() {
 
             <tbody className="divide-y divide-border">
               {runners.map((runner) => (
-                <tr key={runner.name}>
+                <tr key={runner.id}>
                   <td className="t-nav px-6 py-5">
                     {runner.name}
                   </td>
@@ -239,8 +244,7 @@ function PayoutsContent() {
       </section>
 
       <p className="t-desc text-xs text-muted-foreground">
-        Amounts are calculated from recorded delivered orders.
-        Actual payment processing and settlement are not included.
+        Earnings are calculated from delivered orders. Payout records show amounts recorded by administrators.
       </p>
 
     </div>

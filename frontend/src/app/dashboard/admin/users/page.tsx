@@ -1,21 +1,28 @@
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { DashboardShell } from "@/components/dashboard-shell";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { useMenu } from "@/components/menu-provider";
-import { useOrders } from "@/components/orders-provider";
+import { useAuth } from "@/components/auth-provider";
+import { fetchAllPages } from "@/lib/api";
 
 type UserRole = "Customer" | "Vendor" | "Runner";
 
 type DirectoryUser = {
-  id: string;
+  id: number;
   name: string;
-  role: UserRole;
-  activity: string;
-  canteenId?: number;
+  username: string;
+  is_active: boolean;
+  role: "customer" | "vendor" | "deliveryperson";
+  orders_count: number;
+  delivery_jobs_count: number;
+  canteens: { name: string }[];
+};
+
+const labels: Record<DirectoryUser["role"], UserRole> = {
+  customer: "Customer", vendor: "Vendor", deliveryperson: "Runner",
 };
 
 type Filter = "All users" | "Customers" | "Vendors" | "Runners";
@@ -33,75 +40,34 @@ const ROLE_STYLES: Record<UserRole, string> = {
   Runner: "bg-amber-100 text-amber-800",
 };
 
-// Temporary vendor account for frontend demonstration.
-// Replace with registered users from Laravel when
-// the admin user management API is available.
-
-const DEMO_VENDORS: DirectoryUser[] = [
-  {
-    id: "vendor-1",
-    name: "Vendor User",
-    role: "Vendor",
-    canteenId: 1,
-    activity: "Menu and order management",
-  },
-];
-
 function UsersContent() {
-  const { orders } = useOrders();
-  const { canteens } = useMenu();
-
+  const { token } = useAuth();
   const [search, setSearch] = useState("");
-  const [filter, setFilter] =
-    useState<Filter>("All users");
+  const [filter, setFilter] = useState<Filter>("All users");
+  const [records, setRecords] = useState<DirectoryUser[] | null>(null);
+  const [error, setError] = useState("");
 
-  // CUSTOMERS
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    fetchAllPages<DirectoryUser>("/api/admin/users", token)
+      .then((data) => { if (active) setRecords(data); })
+      .catch((err) => { if (active) setError(err.message); });
+    return () => { active = false; };
+  }, [token]);
 
-  const customerNames = Array.from(
-    new Set(orders.map((o) => o.customer))
-  );
+  if (error) return <p role="alert">{error}</p>;
+  if (!records) return <p>Loading users…</p>;
 
-  const customers: DirectoryUser[] =
-    customerNames.map((name) => ({
-      id: `customer-${name}`,
-      name,
-      role: "Customer",
-      activity: `${
-        orders.filter((o) => o.customer === name).length
-      } orders`,
-    }));
-
-  // VENDORS
-
-  const vendors = DEMO_VENDORS;
-
-  // RUNNERS
-
-  const runnerNames = Array.from(
-    new Set(
-      orders
-        .map((o) => o.runner)
-        .filter((name): name is string => Boolean(name))
-    )
-  );
-
-  const runners: DirectoryUser[] =
-    runnerNames.map((name) => ({
-      id: `runner-${name}`,
-      name,
-      role: "Runner",
-      activity: `${
-        orders.filter((o) => o.runner === name).length
-      } claimed orders`,
-    }));
-
-  // ALL USERS
-
-  const users = [
-    ...customers,
-    ...vendors,
-    ...runners,
-  ];
+  const users = records.map((user) => ({
+    ...user,
+    role: labels[user.role],
+    canteenName: user.canteens.map((c) => c.name).join(", "),
+    activity: !user.is_active ? "Deactivated"
+      : user.role === "customer" ? user.orders_count + " orders"
+      : user.role === "deliveryperson" ? user.delivery_jobs_count + " claimed orders"
+      : user.canteens.length + " assigned canteens",
+  }));
 
   const stats = [
     {
@@ -110,31 +76,28 @@ function UsersContent() {
     },
     {
       label: "Customers",
-      value: customers.length,
+      value: users.filter((u) => u.role === "Customer").length,
     },
     {
       label: "Vendors",
-      value: vendors.length,
+      value: users.filter((u) => u.role === "Vendor").length,
     },
     {
       label: "Runners",
-      value: runners.length,
+      value: users.filter((u) => u.role === "Runner").length,
     },
   ];
 
   // SEARCH AND FILTER
 
   const filteredUsers = users.filter((user) => {
-    const canteenName =
-      canteens.find((c) => c.id === user.canteenId)
-        ?.name ?? "";
-
     const query = search.trim().toLowerCase();
 
     const matchesSearch =
       user.name.toLowerCase().includes(query) ||
       user.role.toLowerCase().includes(query) ||
-      canteenName.toLowerCase().includes(query);
+      user.username.toLowerCase().includes(query) ||
+      user.canteenName.toLowerCase().includes(query);
 
     const matchesFilter =
       filter === "All users" ||
@@ -184,10 +147,6 @@ function UsersContent() {
           campus ordering system.
         </p>
 
-        <p className="text-xs text-muted-foreground">
-          Preview data — not yet connected to the
-          registered user directory.
-        </p>
       </section>
 
       {/* SEARCH AND FILTERS */}
@@ -285,6 +244,7 @@ function UsersContent() {
 
                           <span className="t-nav whitespace-nowrap">
                             {user.name}
+                            <small className="block text-muted-foreground">@{user.username}</small>
                           </span>
 
                         </div>
@@ -304,10 +264,7 @@ function UsersContent() {
 
                       <td className="t-desc px-6 py-5">
                         {user.role === "Vendor"
-                          ? canteens.find(
-                              (c) =>
-                                c.id === user.canteenId
-                            )?.name ?? "Not assigned"
+                          ? user.canteenName || "Not assigned"
                           : "—"}
                       </td>
 

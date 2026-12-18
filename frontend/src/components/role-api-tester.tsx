@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Role, useAuth } from "@/components/auth-provider";
-import { ApiError, USE_MOCK, apiRequest } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
 
 const roles: Role[] = ["customer", "vendor", "runner", "admin"];
 // The frontend says "runner", the Laravel role is "deliveryperson".
@@ -12,7 +12,7 @@ const endpointRole = (r: Role) => (r === "runner" ? "deliveryperson" : r);
 type Result = { path: string; status: number; message: string } | null;
 
 export function RoleApiTester() {
-  const { user, token } = useAuth();
+  const { token } = useAuth();
   const [result, setResult] = useState<Result>(null);
   const [busy, setBusy] = useState(false);
 
@@ -20,17 +20,8 @@ export function RoleApiTester() {
     const path = `/api/test/${endpointRole(role)}`;
     setBusy(true);
     try {
-      if (USE_MOCK) {
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        if (user?.role === role) {
-          setResult({ path, status: 200, message: `Welcome to the ${role} area (mock).` });
-        } else {
-          setResult({ path, status: 403, message: "Forbidden: your role cannot use this endpoint (mock)." });
-        }
-      } else {
-        const data = await apiRequest<{ message?: string }>(path, { token });
-        setResult({ path, status: 200, message: data.message ?? "OK" });
-      }
+      const data = await apiRequest<{ message?: string }>(path, { token });
+      setResult({ path, status: 200, message: data.message ?? "OK" });
     } catch (err) {
       if (err instanceof ApiError) setResult({ path, status: err.status, message: err.message });
       else setResult({ path, status: 0, message: "Request failed." });

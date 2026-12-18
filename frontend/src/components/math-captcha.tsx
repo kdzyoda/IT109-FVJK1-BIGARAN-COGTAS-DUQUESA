@@ -1,56 +1,69 @@
 "use client";
-/* eslint-disable react-hooks/set-state-in-effect */
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { apiRequest } from "@/lib/api";
 
-export type CaptchaValue = { token: string; answer: string; ok: boolean };
+export type CaptchaValue = { captcha_token: string; captcha_answer: string } | { captcha_token?: never; captcha_answer?: never };
+type Challenge = { required: boolean; question: string; captcha_token: string };
 
-type Props = { resetKey: number; onChange: (v: CaptchaValue) => void };
-
-export function MathCaptcha({ resetKey, onChange }: Props) {
-  const [a, setA] = useState(0);
-  const [b, setB] = useState(0);
-  const [answer, setAnswer] = useState("");
-
-  const generate = useCallback(() => {
-    const x = 1 + Math.floor(Math.random() * 9);
-    const y = 1 + Math.floor(Math.random() * 9);
-    setA(x);
-    setB(y);
-    setAnswer("");
-    // TEMP MOCK token. In the real app the backend creates the question and a signed token.
-    onChange({ token: `${x}+${y}`, answer: "", ok: false });
-  }, [onChange]);
+export function MathCaptcha({ onChange, forAuth = false }: {
+  onChange: (value: CaptchaValue | null) => void;
+  forAuth?: boolean;
+}) {
+  const [challenge, setChallenge] = useState<Challenge | null>(null);
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
-    generate();
-  }, [generate, resetKey]);
+    let active = true;
+    apiRequest<{ data: Challenge }>("/api/captcha")
+      .then(({ data }) => {
+        if (!active) return;
+        setChallenge(data);
+        if (forAuth && data.required === false) onChange({});
+      })
+      .catch((err) => {
+        if (active) setError(err.message);
+      });
+    return () => { active = false; };
+  }, [revision, forAuth, onChange]);
 
-  function change(raw: string) {
-    const v = raw.replace(/\D/g, "").slice(0, 2); // digits only
-    setAnswer(v);
-    onChange({ token: `${a}+${b}`, answer: v, ok: v !== "" && Number(v) === a + b });
+  if (forAuth && challenge?.required === false) return null;
+
+  function renew() {
+    onChange(null);
+    setChallenge(null);
+    setError("");
+    setRevision((n) => n + 1);
   }
 
   return (
     <div className="space-y-2">
       <Label htmlFor="captcha" className="t-nav">
-        Are you human? What is {a > 0 ? `${a} + ${b}` : "..."}?
+        {error || challenge?.question || "Loading question..."}
       </Label>
       <div className="flex gap-2">
         <Input
+          key={revision}
           id="captcha"
           inputMode="numeric"
-          value={answer}
-          onChange={(e) => change(e.target.value)}
+          autoComplete="off"
+          maxLength={2}
+          disabled={!challenge}
+          onChange={(e) => {
+            const answer = e.target.value.trim();
+            onChange(challenge && /^\d{1,2}$/.test(answer)
+              ? { captcha_token: challenge.captcha_token, captcha_answer: answer }
+              : null);
+          }}
           className="bg-card text-card-foreground"
           placeholder="Answer"
         />
-        <Button type="button" variant="outline" onClick={generate}>
-          New
+        <Button type="button" variant="outline" onClick={renew} disabled={!error && !challenge}>
+          {error ? "Retry" : "New"}
         </Button>
       </div>
     </div>

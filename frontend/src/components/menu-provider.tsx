@@ -1,83 +1,616 @@
+
 "use client";
 
-import { createContext, useCallback, useContext, useState } from "react";
-import { toast } from "sonner";
 import {
-  Canteen,
-  MenuItem,
-  canteens as initialCanteens,
-  menuItems as initialItems,
-} from "@/lib/menu-data";
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
 
-export type MenuItemInput = Omit<MenuItem, "id"> & { id?: number };
-export type CanteenInput = Omit<Canteen, "id" | "active"> & { id?: number };
+import { toast } from "sonner";
+import { useAuth } from "@/components/auth-provider";
+import { apiRequest, fetchAllPages } from "@/lib/api";
+import type { Canteen, MenuItem } from "@/lib/menu-data";
+
+// ==========================================
+// TYPES
+// ==========================================
+
+export type MenuItemInput = Omit<MenuItem, "id"> & {
+  id?: number;
+};
+
+export type CanteenInput = Omit<Canteen, "id" | "active" | "status"> & {
+  id?: number;
+  vendorId?: number;
+  campusLocationId?: number;
+  physicalAddress?: string;
+};
+
+export type VendorOption = {
+  id: number;
+  name: string;
+  username: string;
+  email?: string;
+};
+
+export type CampusLocationOption = {
+  id: number;
+  name: string;
+  location_type: string;
+};
+
+type ApiCanteen = {
+  id: number;
+  name: string;
+  description: string | null;
+  status: string;
+  logo_url?: string | null;
+  physical_address?: string | null;
+  vendor_id: number;
+  campus_location_id: number;
+};
+
+type ApiMenuItem = {
+  id: number;
+  canteen_id: number;
+  name: string;
+  description: string | null;
+  price: number | string;
+  image_url?: string | null;
+  availability_status: string;
+};
+
+type ApiResponse<T> = {
+  success: boolean;
+  message?: string;
+  data: T;
+};
 
 type MenuContextValue = {
   canteens: Canteen[];
   items: MenuItem[];
-  saveItem: (input: MenuItemInput) => void;
-  deleteItem: (id: number) => void;
-  toggleAvailable: (id: number) => void;
-  saveCanteen: (input: CanteenInput) => void;
-  setCanteenActive: (id: number, active: boolean) => void;
+  vendors: VendorOption[];
+  campusLocations: CampusLocationOption[];
+  loading: boolean;
+  error: string;
+  refreshMenu: () => Promise<void>;
+  saveItem: (input: MenuItemInput) => Promise<boolean>;
+  deleteItem: (id: number) => Promise<void>;
+  toggleAvailable: (id: number) => Promise<void>;
+  saveCanteen: (input: CanteenInput) => Promise<boolean>;
+  setCanteenActive: (
+    id: number,
+    active: boolean
+  ) => Promise<void>;
 };
 
-const MenuContext = createContext<MenuContextValue | null>(null);
+// ==========================================
+// CONTEXT
+// ==========================================
 
-// TEMP MOCK: everything lives in memory. The Laravel API replaces this later,
-// and Laravel must clear the menu cache on every create, update and delete.
-export function MenuProvider({ children }: { children: React.ReactNode }) {
-  const [canteens, setCanteens] = useState<Canteen[]>(initialCanteens);
-  const [items, setItems] = useState<MenuItem[]>(initialItems);
+const MenuContext =
+  createContext<MenuContextValue | null>(null);
 
-  const saveItem = useCallback((input: MenuItemInput) => {
-    const { id, ...rest } = input;
-    if (id) {
-      setItems((prev) => prev.map((m) => (m.id === id ? { ...m, ...rest } : m)));
-      toast.success("Menu item updated");
-    } else {
-      setItems((prev) => [...prev, { ...rest, id: Date.now() }]);
-      toast.success("Menu item added");
+// ==========================================
+// DATA MAPPERS
+// ==========================================
+
+function mapCanteen(canteen: ApiCanteen): Canteen {
+  return {
+    id: canteen.id,
+    name: canteen.name,
+    note: canteen.description ?? "",
+    active: canteen.status === "active",
+    status: canteen.status,
+    physicalAddress: canteen.physical_address ?? "",
+    logo: canteen.logo_url ?? undefined,
+  };
+}
+
+function mapMenuItem(item: ApiMenuItem): MenuItem {
+  return {
+    id: item.id,
+    canteenId: item.canteen_id,
+    name: item.name,
+    desc: item.description ?? "",
+    price: Number(item.price),
+    available: item.availability_status === "available",
+    image: item.image_url ?? undefined,
+  };
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error
+    ? error.message
+    : "Something went wrong. Please try again.";
+}
+
+// ==========================================
+// PROVIDER
+// ==========================================
+
+export function MenuProvider({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const { user, token, ready } = useAuth();
+
+  const [canteens, setCanteens] = useState<Canteen[]>([]);
+  const [items, setItems] = useState<MenuItem[]>([]);
+
+  const [vendors, setVendors] = useState<VendorOption[]>([]);
+  const [campusLocations, setCampusLocations] =
+    useState<CampusLocationOption[]>([]);
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const role = user?.role;
+
+  // ========================================
+  // LOAD ALL MENU DATA
+  // ========================================
+
+  const loadMenu = useCallback(async () => {
+    if (!token || !role) {
+      return {
+        canteens: [] as Canteen[],
+        items: [] as MenuItem[],
+        vendors: [] as VendorOption[],
+        campusLocations: [] as CampusLocationOption[],
+      };
     }
-  }, []);
 
-  const deleteItem = useCallback((id: number) => {
-    setItems((prev) => prev.filter((m) => m.id !== id));
-    toast.success("Menu item deleted");
-  }, []);
+    const canteenEndpoint =
+      role === "admin"
+        ? "/api/admin/canteens"
+        : role === "vendor"
+          ? "/api/vendor/canteens"
+          : "/api/canteens/active";
 
-  const toggleAvailable = useCallback((id: number) => {
-    setItems((prev) => prev.map((m) => (m.id === id ? { ...m, available: !m.available } : m)));
-    toast.success("Availability updated");
-  }, []);
+    // Load canteens.
+    const apiCanteens =
+      await fetchAllPages<ApiCanteen>(
+        canteenEndpoint,
+        token
+      );
 
-  const saveCanteen = useCallback((input: CanteenInput) => {
-    const { id, ...rest } = input;
-    if (id) {
-      setCanteens((prev) => prev.map((c) => (c.id === id ? { ...c, ...rest } : c)));
-      toast.success("Canteen updated");
-    } else {
-      setCanteens((prev) => [...prev, { ...rest, id: Date.now(), active: true }]);
-      toast.success("Canteen onboarded");
+    const canteenRecords = apiCanteens.map(mapCanteen);
+
+    // Load menu items.
+    const menuLists = await Promise.all(
+      apiCanteens.map(async (canteen) => {
+        const endpoint =
+          role === "admin" || role === "vendor"
+            ? `/api/canteens/${canteen.id}/menu-items`
+            : `/api/canteens/${canteen.id}/menu`;
+
+        return fetchAllPages<ApiMenuItem>(
+          endpoint,
+          token
+        );
+      })
+    );
+
+    // Admin-only registration options.
+    let vendorRecords: VendorOption[] = [];
+    let locationRecords: CampusLocationOption[] = [];
+
+    if (role === "admin") {
+      const [vendorResponse, locationResponse] =
+        await Promise.all([
+          apiRequest<ApiResponse<VendorOption[]>>(
+            "/api/admin/vendors",
+            { token }
+          ),
+
+          apiRequest<ApiResponse<CampusLocationOption[]>>(
+            "/api/campus-locations",
+            { token }
+          ),
+        ]);
+
+      vendorRecords = vendorResponse.data;
+      locationRecords = locationResponse.data;
     }
-  }, []);
 
-  const setCanteenActive = useCallback((id: number, active: boolean) => {
-    setCanteens((prev) => prev.map((c) => (c.id === id ? { ...c, active } : c)));
-    toast.success(active ? "Canteen activated" : "Canteen deactivated");
-  }, []);
+    return {
+      canteens: canteenRecords,
+      items: menuLists.flat().map(mapMenuItem),
+      vendors: vendorRecords,
+      campusLocations: locationRecords,
+    };
+  }, [token, role]);
+
+  // ========================================
+  // REFRESH DATA
+  // ========================================
+
+  const refreshMenu = useCallback(async () => {
+    setLoading(true);
+    setError("");
+
+    try {
+      const result = await loadMenu();
+
+      setCanteens(result.canteens);
+      setItems(result.items);
+      setVendors(result.vendors);
+      setCampusLocations(result.campusLocations);
+    } catch (err) {
+      const message = errorMessage(err);
+
+      setError(message);
+      toast.error(message);
+    } finally {
+      setLoading(false);
+    }
+  }, [loadMenu]);
+
+  // ========================================
+  // INITIALIZE
+  // ========================================
+
+  useEffect(() => {
+    if (!ready) return;
+
+    let active = true;
+
+    async function initialize() {
+      setLoading(true);
+      setError("");
+
+      setCanteens([]);
+      setItems([]);
+      setVendors([]);
+      setCampusLocations([]);
+
+      try {
+        const result = await loadMenu();
+
+        if (!active) return;
+
+        setCanteens(result.canteens);
+        setItems(result.items);
+        setVendors(result.vendors);
+        setCampusLocations(result.campusLocations);
+      } catch (err) {
+        if (!active) return;
+
+        const message = errorMessage(err);
+
+        setError(message);
+        toast.error(message);
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void initialize();
+
+    return () => {
+      active = false;
+    };
+  }, [ready, loadMenu]);
+
+  // ========================================
+  // SAVE MENU ITEM
+  // ========================================
+
+  const saveItem = useCallback(
+    async (input: MenuItemInput) => {
+      if (!token) {
+        toast.error("Please sign in first.");
+        return false;
+      }
+
+      if (role !== "admin" && role !== "vendor") {
+        toast.error("You cannot manage menu items.");
+        return false;
+      }
+
+      try {
+        const body = {
+          name: input.name.trim(),
+          description: input.desc.trim() || null,
+          price: input.price,
+          image_url: input.image || null,
+          availability_status: input.available
+            ? "available"
+            : "unavailable",
+        };
+
+        const endpoint = input.id
+          ? `/api/menu-items/${input.id}`
+          : `/api/canteens/${input.canteenId}/menu-items`;
+
+        await apiRequest<ApiResponse<ApiMenuItem>>(
+          endpoint,
+          {
+            method: input.id ? "PATCH" : "POST",
+            token,
+            body,
+          }
+        );
+
+        toast.success(
+          input.id
+            ? "Menu item updated"
+            : "Menu item added"
+        );
+
+        await refreshMenu();
+        return true;
+      } catch (err) {
+        toast.error(errorMessage(err));
+        return false;
+      }
+    },
+    [token, role, refreshMenu]
+  );
+
+  // ========================================
+  // DELETE MENU ITEM
+  // ========================================
+
+  const deleteItem = useCallback(
+    async (id: number) => {
+      if (!token) {
+        toast.error("Please sign in first.");
+        return;
+      }
+
+      if (role !== "admin" && role !== "vendor") {
+        toast.error("You cannot manage menu items.");
+        return;
+      }
+
+      try {
+        await apiRequest(
+          `/api/menu-items/${id}`,
+          {
+            method: "DELETE",
+            token,
+          }
+        );
+
+        toast.success("Menu item deactivated");
+
+        await refreshMenu();
+      } catch (err) {
+        toast.error(errorMessage(err));
+      }
+    },
+    [token, role, refreshMenu]
+  );
+
+  // ========================================
+  // TOGGLE MENU ITEM AVAILABILITY
+  // ========================================
+
+  const toggleAvailable = useCallback(
+    async (id: number) => {
+      if (!token) {
+        toast.error("Please sign in first.");
+        return;
+      }
+
+      if (role !== "admin" && role !== "vendor") {
+        toast.error("You cannot manage menu items.");
+        return;
+      }
+
+      const item = items.find(
+        (record) => record.id === id
+      );
+
+      if (!item) {
+        toast.error("Menu item not found.");
+        return;
+      }
+
+      try {
+        await apiRequest(
+          `/api/menu-items/${id}`,
+          {
+            method: "PATCH",
+            token,
+            body: {
+              availability_status: item.available
+                ? "unavailable"
+                : "available",
+            },
+          }
+        );
+
+        toast.success("Availability updated");
+
+        await refreshMenu();
+      } catch (err) {
+        toast.error(errorMessage(err));
+      }
+    },
+    [token, role, items, refreshMenu]
+  );
+
+  // ========================================
+  // SAVE / REGISTER CANTEEN
+  // ========================================
+
+  const saveCanteen = useCallback(
+    async (input: CanteenInput) => {
+      if (!token) {
+        toast.error("Please sign in first.");
+        return false;
+      }
+
+      if (role !== "admin" && role !== "vendor") {
+        toast.error("You cannot manage canteens.");
+        return false;
+      }
+
+      try {
+        // UPDATE EXISTING CANTEEN
+        if (input.id) {
+          await apiRequest(
+            `/api/canteens/${input.id}`,
+            {
+              method: "PATCH",
+              token,
+              body: {
+                name: input.name.trim(),
+                description: input.note.trim() || null,
+                physical_address:
+                  input.physicalAddress?.trim() || null,
+                logo_url: input.logo || null,
+              },
+            }
+          );
+
+          toast.success("Canteen updated");
+        }
+
+        // REGISTER NEW CANTEEN
+        else {
+          if (role !== "admin") {
+            toast.error(
+              "Only administrators can register canteens."
+            );
+            return false;
+          }
+
+          if (!input.vendorId || !input.campusLocationId) {
+            toast.error(
+              "A vendor and campus location are required."
+            );
+            return false;
+          }
+
+          await apiRequest(
+            "/api/admin/canteens",
+            {
+              method: "POST",
+              token,
+              body: {
+                name: input.name.trim(),
+                description: input.note.trim() || null,
+                vendor_id: input.vendorId,
+                campus_location_id: input.campusLocationId,
+                physical_address:
+                  input.physicalAddress?.trim() || null,
+                logo_url: input.logo || null,
+              },
+            }
+          );
+
+          toast.success(
+            "Canteen registered. Approval is required."
+          );
+        }
+
+        await refreshMenu();
+        return true;
+      } catch (err) {
+        toast.error(errorMessage(err));
+        return false;
+      }
+    },
+    [token, role, refreshMenu]
+  );
+
+  // ========================================
+  // ACTIVATE / DEACTIVATE CANTEEN
+  // ========================================
+
+  const setCanteenActive = useCallback(
+    async (id: number, active: boolean) => {
+      if (!token) {
+        toast.error("Please sign in first.");
+        return;
+      }
+
+      if (role !== "admin") {
+        toast.error(
+          "Only administrators can change canteen status."
+        );
+        return;
+      }
+
+      try {
+        if (active) {
+          await apiRequest(
+            `/api/admin/canteens/${id}/approve`,
+            {
+              method: "PATCH",
+              token,
+            }
+          );
+
+          toast.success("Canteen approved");
+        } else {
+          await apiRequest(
+            `/api/admin/canteens/${id}`,
+            {
+              method: "DELETE",
+              token,
+            }
+          );
+
+          toast.success("Canteen deactivated");
+        }
+
+        await refreshMenu();
+      } catch (err) {
+        toast.error(errorMessage(err));
+      }
+    },
+    [token, role, refreshMenu]
+  );
+
+  // ========================================
+  // PROVIDER VALUE
+  // ========================================
 
   return (
     <MenuContext.Provider
-      value={{ canteens, items, saveItem, deleteItem, toggleAvailable, saveCanteen, setCanteenActive }}
+      value={{
+        canteens,
+        items,
+        vendors,
+        campusLocations,
+        loading,
+        error,
+        refreshMenu,
+        saveItem,
+        deleteItem,
+        toggleAvailable,
+        saveCanteen,
+        setCanteenActive,
+      }}
     >
       {children}
     </MenuContext.Provider>
   );
 }
 
+// ==========================================
+// USE MENU HOOK
+// ==========================================
+
 export function useMenu() {
   const ctx = useContext(MenuContext);
-  if (!ctx) throw new Error("useMenu must be used inside <MenuProvider>");
+
+  if (!ctx) {
+    throw new Error(
+      "useMenu must be used inside <MenuProvider>"
+    );
+  }
+
   return ctx;
 }

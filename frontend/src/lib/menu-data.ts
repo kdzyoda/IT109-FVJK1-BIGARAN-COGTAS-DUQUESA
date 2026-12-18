@@ -1,14 +1,11 @@
-import type { Address } from "@/lib/psgc";
-
-export const DELIVERY_FEE = 10; // runner service fee, ₱5-₱10 (confirm the exact amount with the team)
-
 export type Canteen = {
   id: number;
   name: string;
   note: string;
   active: boolean;
+  status: string;
+  physicalAddress?: string;
   logo?: string;
-  location?: Address;
 };
 
 export type MenuItem = {
@@ -21,14 +18,14 @@ export type MenuItem = {
   image?: string;
 };
 
-// Starting sample data. The Laravel API replaces this later.
-export const canteens: Canteen[] = [
+// Illustrative examples for the signed-out landing page only.
+export const exampleCanteens = [
   { id: 1, name: "Main Canteen Grill", note: "Rice meals and grilled favorites", active: true, logo: "/images/canteens/main-canteen-grill.png" },
   { id: 2, name: "CCIS Snack Hub", note: "Quick bites and drinks", active: true, logo: "/images/canteens/ccis-snack-hub.png" },
   { id: 3, name: "Library Cafe", note: "Coffee, pastries and light meals", active: true, logo: "/images/canteens/library-cafe.png" },
 ];
 
-export const menuItems: MenuItem[] = [
+export const exampleDishes: MenuItem[] = [
   { id: 1, canteenId: 1, name: "Chicken Adobo Rice", desc: "Tender chicken in soy and vinegar with garlic rice.", price: 85, available: true, image: "/images/foods/chicken-adobo.jpg" },
   { id: 2, canteenId: 1, name: "Pork Sisig", desc: "Sizzling chopped pork with onions, chili and egg.", price: 120, available: true, image: "/images/foods/pork-sisig.jpg" },
   { id: 3, canteenId: 1, name: "Beef Tapa", desc: "Garlicky cured beef with fried egg and rice.", price: 110, available: false, image: "/images/foods/beef-tapa.jpg" },
