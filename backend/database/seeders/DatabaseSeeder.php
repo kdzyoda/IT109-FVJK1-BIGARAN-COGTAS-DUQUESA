@@ -52,7 +52,7 @@ class DatabaseSeeder extends Seeder
             ['parent_location_id' => $campus->id, 'location_type' => 'building', 'description' => 'College of Computing and Information Sciences', 'is_active' => true]
         );
 
-        CampusLocation::firstOrCreate(
+        $library = CampusLocation::firstOrCreate(
             ['name' => 'Main Library'],
             ['parent_location_id' => $campus->id, 'location_type' => 'building', 'description' => 'CSU Main Library Lobby', 'is_active' => true]
         );
@@ -62,59 +62,58 @@ class DatabaseSeeder extends Seeder
             ['parent_location_id' => $campus->id, 'location_type' => 'building', 'description' => 'Main Campus Food Stalls', 'is_active' => true]
         );
 
-        $canteen = Canteen::firstOrCreate(
-            ['name' => 'Paddler Kitchen Stall 1'],
-            [
-                'vendor_id' => $users['vendor']->id,
-                'campus_location_id' => $canteenHub->id,
-                'description' => 'Affordable student rice meals and drinks.',
-                'contact_number' => '09171234567',
-                'physical_address' => 'Stall 1, University Canteen Complex',
-                'status' => 'active',
-                'approved_by' => $users['admin']->id,
-                'approved_at' => now(),
-            ]
-        );
+        $canteenDefs = [
+            ['Main Canteen Grill', 'Rice meals and grilled favorites', $canteenHub->id],
+            ['CCIS Snack Hub', 'Quick bites and drinks', $ccis->id],
+            ['Library Cafe', 'Coffee, pastries and light meals', $library->id],
+        ];
 
-        $riceMeals = MenuCategory::firstOrCreate(
-            ['canteen_id' => $canteen->id, 'name' => 'Rice Meals'],
-            ['description' => 'Hot student budget meals', 'display_order' => 1, 'is_active' => true]
-        );
+        $canteens = [];
+        $categories = [];
+        foreach ($canteenDefs as [$cName, $cDesc, $locId]) {
+            $canteen = Canteen::firstOrCreate(
+                ['name' => $cName],
+                [
+                    'vendor_id' => $users['vendor']->id,
+                    'campus_location_id' => $locId,
+                    'description' => $cDesc,
+                    'contact_number' => '09171234567',
+                    'physical_address' => $cName . ', CSU Main Campus',
+                    'status' => 'active',
+                    'approved_by' => $users['admin']->id,
+                    'approved_at' => now(),
+                ]
+            );
+            $canteens[] = $canteen;
+            $categories[] = MenuCategory::firstOrCreate(
+                ['canteen_id' => $canteen->id, 'name' => 'Main Menu'],
+                ['description' => $cDesc, 'display_order' => 1, 'is_active' => true]
+            );
+        }
 
-        $drinks = MenuCategory::firstOrCreate(
-            ['canteen_id' => $canteen->id, 'name' => 'Beverages'],
-            ['description' => 'Cold refreshments', 'display_order' => 2, 'is_active' => true]
-        );
+        $items = [
+            [0, 'Chicken Adobo Rice', 'Tender chicken in soy and vinegar with garlic rice.', 85.00],
+            [0, 'Pork Sisig', 'Sizzling chopped pork with onions, chili and egg.', 120.00],
+            [0, 'Beef Tapa', 'Garlicky cured beef with fried egg and rice.', 110.00],
+            [1, 'Lumpiang Shanghai', 'Crispy pork spring rolls with sweet chili dip.', 60.00],
+            [1, 'Pancit Canton', 'Stir-fried noodles with vegetables and chicken.', 75.00],
+            [1, 'Iced Calamansi Juice', 'Fresh calamansi, cold and refreshing.', 35.00],
+            [2, 'Iced Latte', 'Espresso with cold milk over ice.', 90.00],
+            [2, 'Ensaymada', 'Soft buttery bun topped with sugar and cheese.', 45.00],
+            [2, 'Tuna Sandwich', 'Toasted bread with creamy tuna filling.', 70.00],
+        ];
 
-        MenuItem::firstOrCreate(
-            ['canteen_id' => $canteen->id, 'name' => 'Chicken Pastil w/ Egg'],
-            [
-                'category_id' => $riceMeals->id,
-                'description' => 'Steamed rice topped with shredded chicken pastil and fried egg.',
-                'price' => 55.00,
-                'availability_status' => 'available',
-            ]
-        );
-
-        MenuItem::firstOrCreate(
-            ['canteen_id' => $canteen->id, 'name' => 'Pork Sisig Rice Bowl'],
-            [
-                'category_id' => $riceMeals->id,
-                'description' => 'Crispy pork sisig with Java rice.',
-                'price' => 75.00,
-                'availability_status' => 'available',
-            ]
-        );
-
-        MenuItem::firstOrCreate(
-            ['canteen_id' => $canteen->id, 'name' => 'Iced Calamansi Juice'],
-            [
-                'category_id' => $drinks->id,
-                'description' => 'Freshly squeezed 16oz iced calamansi.',
-                'price' => 25.00,
-                'availability_status' => 'available',
-            ]
-        );
+        foreach ($items as [$cIdx, $iName, $iDesc, $iPrice]) {
+            MenuItem::firstOrCreate(
+                ['canteen_id' => $canteens[$cIdx]->id, 'name' => $iName],
+                [
+                    'category_id' => $categories[$cIdx]->id,
+                    'description' => $iDesc,
+                    'price' => $iPrice,
+                    'availability_status' => 'available',
+                ]
+            );
+        }
 
         UserAddress::firstOrCreate(
             ['user_id' => $users['customer']->id, 'label' => 'CCIS Lab 2'],

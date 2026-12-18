@@ -131,7 +131,7 @@ class Phase2And3Test extends TestCase
         $this->assertDatabaseHas('users', ['username' => 'vendor01', 'role' => 'vendor']);
         $this->assertDatabaseHas('users', ['username' => 'runner01', 'role' => 'deliveryperson']);
         $this->assertDatabaseHas('users', ['username' => 'customer01', 'role' => 'customer']);
-        $this->assertDatabaseHas('canteens', ['name' => 'Paddler Kitchen Stall 1', 'status' => 'active']);
-        $this->assertDatabaseCount('menu_items', 3);
+        $this->assertDatabaseHas('canteens', ['name' => 'Main Canteen Grill', 'status' => 'active']);
+        $this->assertDatabaseCount('menu_items', 9);
     }
 }

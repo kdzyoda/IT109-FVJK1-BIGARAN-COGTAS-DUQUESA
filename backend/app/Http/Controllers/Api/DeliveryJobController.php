@@ -32,9 +32,10 @@ class DeliveryJobController extends Controller
                     $query->where('status', 'ready_for_pickup');
                 })
                 ->with([
-                    'order:id,order_number,canteen_id,campus_location_id,delivery_fee,status,placed_at',
+                    'order:id,order_number,canteen_id,campus_location_id,subtotal,delivery_fee,total_amount,status,placed_at',
                     'order.canteen:id,name,physical_address',
                     'order.campusLocation:id,name',
+                    'order.items',
                 ])
                 ->orderBy('created_at')
                 ->paginate(15);
@@ -55,6 +56,7 @@ class DeliveryJobController extends Controller
         $jobs = DeliveryJob::query()
             ->where('deliveryperson_id', $request->user()->id)
             ->with([
+                'order.customer:id,name',
                 'order.canteen',
                 'order.campusLocation',
                 'order.items',

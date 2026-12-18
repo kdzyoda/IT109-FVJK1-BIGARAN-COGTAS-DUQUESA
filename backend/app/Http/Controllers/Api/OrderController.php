@@ -101,6 +101,8 @@ class OrderController extends Controller
             ->with([
                 'canteen:id,name',
                 'customer:id,name,username,email',
+                'items',
+                'deliveryJob.deliveryperson:id,name',
             ])
             ->withCount('items')
             ->when(
