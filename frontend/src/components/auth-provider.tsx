@@ -9,6 +9,7 @@ export type User = {
   id?: number;
   name: string;
   username: string;
+  email?: string;
   role: Role;
   canteenId?: number;
 };
@@ -18,6 +19,7 @@ type ApiUser = {
   id?: number;
   name?: string;
   username: string;
+  email?: string;
   role: Role | "deliveryperson";
   canteen_id?: number;
 };
@@ -49,6 +51,7 @@ function toUser(u: ApiUser): User {
   return {
     id: u.id,
     username: u.username,
+    email: u.email,
     name: u.name ?? u.username,
     role: u.role === "deliveryperson" ? "runner" : u.role,
     canteenId: u.canteen_id,
