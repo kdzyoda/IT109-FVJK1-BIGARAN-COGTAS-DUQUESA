@@ -47,7 +47,8 @@ class CanteenController extends Controller
             return Canteen::with('campusLocation:id,name,location_type')
                 ->where('status', 'active')
                 ->latest()
-                ->paginate(15);
+                ->paginate(15)
+                ->toArray();
         });
 
         return response()->json([

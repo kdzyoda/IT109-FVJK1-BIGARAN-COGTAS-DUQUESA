@@ -66,7 +66,8 @@ class MenuItemController extends Controller
                 })
                 ->with('category')
                 ->orderBy('name')
-                ->paginate(15);
+                ->paginate(15)
+                ->toArray();
         });
 
         return response()->json([

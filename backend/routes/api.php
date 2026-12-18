@@ -356,6 +356,10 @@ Route::middleware('role:vendor')->group(function () {
     Route::get('/vendor/payouts', [PayoutController::class, 'vendorPayouts']);
 });
 
+Route::middleware('role:deliveryperson')->group(function () {
+    Route::get('/runner/payouts', [PayoutController::class, 'runnerPayouts']);
+});
+
 Route::middleware('role:admin')
     ->prefix('admin')
     ->group(function () {

@@ -14,6 +14,24 @@ import { useAuth } from "@/components/auth-provider";
 import { apiRequest, fetchAllPages } from "@/lib/api";
 import type { Canteen, MenuItem } from "@/lib/menu-data";
 
+const DEFAULT_CANTEEN_LOGOS: Record<string, string> = {
+  "Main Canteen Grill": "/images/canteens/main-canteen-grill.png",
+  "CCIS Snack Hub": "/images/canteens/ccis-snack-hub.png",
+  "Library Cafe": "/images/canteens/library-cafe.png",
+};
+
+const DEFAULT_FOOD_IMAGES: Record<string, string> = {
+  "Chicken Adobo Rice": "/images/foods/chicken-adobo.jpg",
+  "Pork Sisig": "/images/foods/pork-sisig.jpg",
+  "Beef Tapa": "/images/foods/beef-tapa.jpg",
+  "Lumpiang Shanghai": "/images/foods/lumpiang-shanghai.jpg",
+  "Pancit Canton": "/images/foods/pancit-canton.jpg",
+  "Iced Calamansi Juice": "/images/foods/iced-calamansi.jpg",
+  "Iced Latte": "/images/foods/iced-latte.jpg",
+  "Ensaymada": "/images/foods/ensaymada.jpg",
+  "Tuna Sandwich": "/images/foods/tuna-sandwich.jpg",
+};
+
 // ==========================================
 // TYPES
 // ==========================================
@@ -106,7 +124,7 @@ function mapCanteen(canteen: ApiCanteen): Canteen {
     active: canteen.status === "active",
     status: canteen.status,
     physicalAddress: canteen.physical_address ?? "",
-    logo: canteen.logo_url ?? undefined,
+    logo: canteen.logo_url ?? DEFAULT_CANTEEN_LOGOS[canteen.name],
   };
 }
 
@@ -118,7 +136,7 @@ function mapMenuItem(item: ApiMenuItem): MenuItem {
     desc: item.description ?? "",
     price: Number(item.price),
     available: item.availability_status === "available",
-    image: item.image_url ?? undefined,
+    image: item.image_url ?? DEFAULT_FOOD_IMAGES[item.name],
   };
 }
 

@@ -1,17 +1,36 @@
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { DashboardShell } from "@/components/dashboard-shell";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/status-badge";
 import { useAuth } from "@/components/auth-provider";
+import { apiRequest } from "@/lib/api";
 import { useOrders } from "@/components/orders-provider";
 import { useMenu } from "@/components/menu-provider";
 
+type RunnerPayout = {
+  id: number;
+  payout_type: string;
+  amount: string | number;
+  status: string;
+  reference_number?: string | null;
+  remarks?: string | null;
+  paid_at?: string | null;
+};
+
 function RunnerContent() {
-  const { user } = useAuth();
+  const { user, token } = useAuth();
+  const [payouts, setPayouts] = useState<RunnerPayout[]>([]);
+
+  useEffect(() => {
+    if (!token) return;
+    apiRequest<{ data: { data: RunnerPayout[] } }>("/api/runner/payouts?page=1", { token })
+      .then((res) => setPayouts(res.data?.data ?? []))
+      .catch(() => setPayouts([]));
+  }, [token]);
 
   const {
     availableJobs,
@@ -41,10 +60,16 @@ function RunnerContent() {
     (job) => job.deliveryJobStatus === "delivered"
   );
 
-  const earnings = completed.reduce(
+  const deliveryFees = completed.reduce(
     (total, job) => total + job.runnerFee,
     0
   );
+
+  const paidPayroll = payouts
+    .filter((p) => p.status === "paid")
+    .reduce((sum, p) => sum + Number(p.amount ?? 0), 0);
+
+  const earnings = deliveryFees + paidPayroll;
 
   function getCanteenName(order: (typeof myJobs)[number]) {
     return (
@@ -95,7 +120,10 @@ function RunnerContent() {
     {
       label: "Total earnings",
       value: money(earnings),
-      description: "From completed deliveries",
+      description:
+        paidPayroll > 0
+          ? `Fees ${money(deliveryFees)} + Payroll ${money(paidPayroll)}`
+          : "Delivery fees + Admin payroll payouts",
     },
   ];
 

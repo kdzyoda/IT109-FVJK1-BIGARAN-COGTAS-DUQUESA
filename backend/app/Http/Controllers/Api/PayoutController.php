@@ -118,4 +118,16 @@ class PayoutController extends Controller
             'data' => $payouts,
         ]);
     }
+
+    public function runnerPayouts(Request $request): JsonResponse
+    {
+        $payouts = Payout::where('recipient_user_id', $request->user()->id)
+            ->latest()
+            ->paginate(15);
+
+        return response()->json([
+            'success' => true,
+            'data' => $payouts,
+        ]);
+    }
 }

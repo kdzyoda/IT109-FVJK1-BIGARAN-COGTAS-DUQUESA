@@ -38,7 +38,8 @@ class DeliveryJobController extends Controller
                     'order.items',
                 ])
                 ->orderBy('created_at')
-                ->paginate(15);
+                ->paginate(15)
+                ->toArray();
         });
 
         return response()->json([
