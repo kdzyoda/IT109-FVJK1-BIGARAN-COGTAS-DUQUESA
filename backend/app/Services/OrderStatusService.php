@@ -9,8 +9,14 @@ class OrderStatusService
 {
     private const TRANSITIONS = [
         'pending' => [
+            'paid',
             'accepted',
             'cancelled',
+            'rejected',
+        ],
+        'paid' => [
+            'accepted',
+            'preparing',
             'rejected',
         ],
         'accepted' => ['preparing'],

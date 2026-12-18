@@ -83,4 +83,9 @@ class Order extends Model
         return $this->hasOne(DeliveryJob::class);
     }
 
+    public function payment(): HasOne
+    {
+        return $this->hasOne(Payment::class);
+    }
+
 }

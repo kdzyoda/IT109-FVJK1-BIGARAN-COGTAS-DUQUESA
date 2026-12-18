@@ -1,14 +1,15 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { ApiError, USE_MOCK, apiRequest } from "@/lib/api";
-import { mockLogin, mockRegister } from "@/lib/mock-auth";
+import { Fragment, createContext, useCallback, useContext, useEffect, useState } from "react";
+import { ApiError, apiRequest } from "@/lib/api";
+import type { CaptchaValue } from "@/components/math-captcha";
 
 export type Role = "customer" | "vendor" | "runner" | "admin";
 export type User = {
   id?: number;
   name: string;
   username: string;
+  email?: string;
   role: Role;
   canteenId?: number;
 };
@@ -18,12 +19,13 @@ type ApiUser = {
   id?: number;
   name?: string;
   username: string;
+  email?: string;
   role: Role | "deliveryperson";
   canteen_id?: number;
 };
-type LoginResponse = { message?: string; user: ApiUser; token?: string };
+type LoginResponse = { message?: string; user: ApiUser; token: string };
 type GoogleLoginResponse = { message?: string; user: ApiUser; token: string };
-type RegisterInput = {
+type RegisterInput = CaptchaValue & {
   name: string;
   username: string;
   email: string;
@@ -36,10 +38,11 @@ type AuthContextValue = {
   user: User | null;
   token: string | null;
   ready: boolean;
-  login: (username: string, password: string) => Promise<User>;
+  login: (username: string, password: string, captcha: CaptchaValue) => Promise<User>;
   googleLogin: (idToken: string) => Promise<User>;
   register: (input: RegisterInput) => Promise<void>;
   signOut: () => Promise<void>;
+  refreshUser: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -49,6 +52,7 @@ function toUser(u: ApiUser): User {
   return {
     id: u.id,
     username: u.username,
+    email: u.email,
     name: u.name ?? u.username,
     role: u.role === "deliveryperson" ? "runner" : u.role,
     canteenId: u.canteen_id,
@@ -88,17 +92,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const saved = localStorage.getItem(STORAGE_KEY);
         if (!saved) return;
         const s = JSON.parse(saved) as Session;
-        if (USE_MOCK) {
-          if (alive) {
-            setUser(s.user);
-            setToken(s.token);
-          }
-        } else if (s.token) {
-          const data = await apiRequest<{ user?: ApiUser } & Partial<ApiUser>>("/api/user", {
+        if (s.token) {
+          const data = await apiRequest<{ user: ApiUser }>("/api/user", {
             token: s.token,
           });
           if (alive) {
-            setUser(toUser((data.user ?? data) as ApiUser));
+            setUser(toUser(data.user));
             setToken(s.token);
           }
         }
@@ -115,15 +114,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [clearSession]);
 
   const login = useCallback(
-    async (username: string, password: string) => {
-      const data = USE_MOCK
-        ? await mockLogin(username, password)
-        : await apiRequest<LoginResponse>("/api/login", {
-            method: "POST",
-            body: { login: username, password },
-          });
+    async (username: string, password: string, captcha: CaptchaValue) => {
+      const data = await apiRequest<LoginResponse>("/api/login", {
+        method: "POST",
+        body: { login: username, password, ...captcha },
+      });
+      if (!data.token) throw new ApiError("Missing access token.", 500);
       const u = toUser(data.user);
-      saveSession(u, data.token ?? null);
+      saveSession(u, data.token);
       return u;
     },
     [saveSession]
@@ -146,14 +144,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const register = useCallback(async (input: RegisterInput) => {
-    if (USE_MOCK) await mockRegister(input);
-    else await apiRequest("/api/register", { method: "POST", body: input });
+    await apiRequest("/api/register", { method: "POST", body: input });
   }, []);
+
+  const refreshUser = useCallback(async () => {
+    if (!token) return;
+    const response = await apiRequest<{ user: ApiUser }>("/api/user", { token });
+    saveSession(toUser(response.user), token);
+  }, [token, saveSession]);
 
   const signOut = useCallback(async () => {
     const t = token;
     clearSession();
-    if (!USE_MOCK && t) {
+    if (t) {
       try {
         await apiRequest("/api/logout", { method: "POST", token: t });
       } catch {
@@ -163,8 +166,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [token, clearSession]);
 
   return (
-    <AuthContext.Provider value={{ user, token, ready, login, googleLogin, register, signOut }}>
-      {children}
+    <AuthContext.Provider value={{ user, token, ready, login, googleLogin, register, signOut, refreshUser }}>
+      <Fragment key={user?.id ?? "guest"}>{children}</Fragment>
     </AuthContext.Provider>
   );
 }

@@ -160,9 +160,11 @@ The frontend auth provider matches the auth contract: it sends `login` and `pass
 
 | Frontend call | Finding | Required integration action |
 |---|---|---|
-| `POST /api/orders` in checkout | No matching POST route exists. Backend checkout is `POST /api/orders/checkout`. | Call the checkout route and send `{ user_address_id, customer_notes? }`; populate the backend cart and address first. |
-| Checkout expects `checkout_url`, CAPTCHA fields, and client-provided items | Backend checkout creates an order directly from server cart/address; it does not implement this PayMongo/CAPTCHA payload or return `checkout_url`. | Align the checkout UX with the implemented order contract or agree on backend scope changes before implementing payment. |
-| `POST /api/uploads` | No upload route is defined in Laravel `routes/api.php`. | Do not rely on image upload against this API until an upload endpoint is implemented and its storage/response contract is agreed. |
+| `POST /api/orders` in checkout | Backend checkout is `POST /api/orders/checkout`. | Call `POST /api/orders/checkout` with `{ user_address_id, customer_notes? }`; returns `checkout_url` when PayMongo is configured and adds the ₱10.00 (`1000` centavos) runner delivery fee. |
+| `GET /api/captcha` & auth CAPTCHA | Implemented! | Call `GET /api/captcha` to get `{ question, captcha_token }` and include `captcha_token` + `captcha_answer` on `/api/register` and `/api/login`. |
+| `POST /api/uploads` | Implemented! | `admin` or `vendor` uploads `file` (image ≤5MB) + optional `folder`; uploads to Cloudinary or Supabase Storage and returns `{ url, object_key, provider }`. |
+| `POST /api/webhooks/paymongo` | Implemented! | PayMongo Sandbox webhook verifies `Paymongo-Signature`, updates `payments.status = paid`, transitions order to `paid`, clears cache, and sends Google SMTP email. |
+| Profile & Payouts/Reports | Implemented! | Added `GET/PATCH /api/profile` (with PSGC fields), `PATCH /api/profile/deactivate`, `GET /api/admin/reports/summary`, `GET/POST /api/admin/payouts`, `PATCH /api/admin/payouts/{payout}`, and `GET /api/vendor/payouts`. |
 | Authenticated browser calls | Frontend uses a different localhost origin and backend CORS configuration is not established in the current API bootstrap. | Verify CORS in browser-based QA; a browser CORS failure is separate from an API response failure. |
 
 The backend routes and frontend call sites were inspected on their respective feature branches on 2026-11-26. Recheck this contract after those branches change or are merged.

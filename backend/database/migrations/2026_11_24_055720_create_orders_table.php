@@ -41,6 +41,7 @@ return new class extends Migration
 
             $table->enum('status', [
                 'pending',
+                'paid',
                 'accepted',
                 'preparing',
                 'ready_for_pickup',

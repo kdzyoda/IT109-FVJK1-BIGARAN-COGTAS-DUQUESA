@@ -2,15 +2,21 @@
 
 namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
+use App\Mail\OrderStatusMail;
 use App\Models\Cart;
 use App\Models\Canteen;
 use App\Models\CampusLocation;
 use App\Models\MenuCategory;
 use App\Models\MenuItem;
 use App\Models\Order;
+use App\Models\Payment;
 use App\Models\User;
+use App\Services\PayMongoService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -46,9 +52,10 @@ class OrderController extends Controller
         return $order->load([
             'items',
             'canteen:id,name,status',
-            'customer:id,name,username',
+            'customer:id,name,username,email',
             'campusLocation',
             'statusHistory',
+            'payment',
         ]);
     }
 
@@ -79,6 +86,7 @@ class OrderController extends Controller
                 'sometimes',
                 Rule::in([
                     'pending',
+                    'paid',
                     'accepted',
                     'preparing',
                     'ready_for_pickup',
@@ -92,7 +100,9 @@ class OrderController extends Controller
         $orders = $this->accessibleOrders($request)
             ->with([
                 'canteen:id,name',
-                'customer:id,name,username',
+                'customer:id,name,username,email',
+                'items',
+                'deliveryJob.deliveryperson:id,name',
             ])
             ->withCount('items')
             ->when(
@@ -245,8 +255,8 @@ class OrderController extends Controller
                     'subtotal' => $this->formatMoney($lineTotal),
                 ];
             }
-            // No delivery fee policy for Activity 1.
-            $deliveryFee = 0;
+            // Runner service fee in centavos (P5.00 - P10.00, default P10.00).
+            $deliveryFee = (int) config('services.paddlergo.delivery_fee_centavos', 1000);
             $total = $subtotal + $deliveryFee;
             if ($total > 999999999999) {
                 throw ValidationException::withMessages([
@@ -284,13 +294,112 @@ class OrderController extends Controller
             $cart->update([
                 'canteen_id' => null,
             ]);
-            return $this->orderDetails($order);
+            return [$this->orderDetails($order), $orderItems, $total];
         }, 3);
+
+        [$order, $orderItems, $totalCentavos] = $order;
+        $checkoutUrl = null;
+        $payMongo = app(PayMongoService::class);
+
+        if ($payMongo->isConfigured()) {
+            $session = $payMongo->createCheckoutSession(
+                $order,
+                $orderItems,
+                (int) round(((float) $order->delivery_fee) * 100)
+            );
+            $checkoutUrl = $session['checkout_url'];
+
+            Payment::create([
+                'order_id' => $order->id,
+                'provider' => 'paymongo',
+                'paymongo_checkout_id' => $session['checkout_id'],
+                'amount_centavos' => $totalCentavos,
+                'status' => 'pending',
+                'checkout_url' => $checkoutUrl,
+            ]);
+            $order->load('payment');
+        }
+
         return response()->json([
             'success' => true,
             'message' => 'Order placed successfully.',
+            'checkout_url' => $checkoutUrl,
             'data' => $order,
         ], 201);
+    }
+
+    public function verifyPayment(Request $request, int $order, PayMongoService $payMongo)
+    {
+        abort_unless(
+            $request->user()->role === 'customer',
+            403,
+            'Only customers can verify order payments.'
+        );
+
+        $record = Order::where('customer_id', $request->user()->id)
+            ->with('payment')
+            ->findOrFail($order);
+
+        if ($record->status === 'paid' || $record->payment?->status === 'paid') {
+            return response()->json([
+                'success' => true,
+                'message' => 'Order payment is already confirmed.',
+                'data' => $this->orderDetails($record),
+            ]);
+        }
+
+        if (! $record->payment || ! $payMongo->isConfigured()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No PayMongo checkout session found for this order.',
+            ], 422);
+        }
+
+        $session = $payMongo->fetchCheckoutSession($record->payment->paymongo_checkout_id);
+
+        if (! $session['paid']) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Payment is not yet completed on PayMongo.',
+                'data' => $this->orderDetails($record),
+            ], 402);
+        }
+
+        $updated = DB::transaction(function () use ($record, $session, $request) {
+            $lockedOrder = Order::whereKey($record->id)->lockForUpdate()->firstOrFail();
+            $lockedOrder->payment()->update([
+                'status' => 'paid',
+                'paymongo_payment_id' => $session['payment_id'] ?? $lockedOrder->payment?->paymongo_payment_id,
+                'payment_method' => $session['payment_method'] ?? 'gcash',
+                'paid_at' => now(),
+            ]);
+
+            if ($lockedOrder->status === 'pending') {
+                $lockedOrder->update(['status' => 'paid']);
+                $lockedOrder->statusHistory()->create([
+                    'changed_by' => $request->user()->id,
+                    'previous_status' => 'pending',
+                    'new_status' => 'paid',
+                    'remarks' => 'Payment verified via PayMongo Checkout Session.',
+                ]);
+            }
+
+            return $this->orderDetails($lockedOrder->fresh());
+        }, 3);
+
+        try {
+            if ($updated->customer?->email) {
+                Mail::to($updated->customer->email)->send(new OrderStatusMail($updated, 'Payment Confirmed'));
+            }
+        } catch (\Throwable $e) {
+            Log::warning('SMTP notification failed on verifyPayment.', ['error' => $e->getMessage()]);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Payment verified successfully.',
+            'data' => $updated,
+        ]);
     }
 
     public function cancel(Request $request, int $order)
@@ -384,6 +493,7 @@ class OrderController extends Controller
             $newStatus = $validated['status'];
             $allowedTransitions = [
                 'pending' => ['accepted', 'rejected'],
+                'paid' => ['accepted', 'preparing', 'rejected'],
                 'accepted' => ['preparing'],
                 'preparing' => ['ready_for_pickup'],
             ];
@@ -412,6 +522,8 @@ class OrderController extends Controller
                 $record->deliveryJob()->firstOrCreate([], [
                     'status' => 'available',
                 ]);
+                $version = (int) Cache::get('delivery:jobs:version', 1);
+                Cache::forever('delivery:jobs:version', $version + 1);
             }
 
             $record->statusHistory()->create([
@@ -422,6 +534,15 @@ class OrderController extends Controller
             ]);
             return $this->orderDetails($record);
         }, 3);
+
+        try {
+            if ($record->customer?->email) {
+                Mail::to($record->customer->email)->send(new OrderStatusMail($record, 'Order ' . str_replace('_', ' ', ucfirst($record->status))));
+            }
+        } catch (\Throwable $e) {
+            Log::warning('SMTP notification failed on status update.', ['error' => $e->getMessage()]);
+        }
+
         return response()->json([
             'success' => true,
             'message' => 'Order status updated successfully.',
