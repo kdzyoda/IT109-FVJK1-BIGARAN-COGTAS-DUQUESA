@@ -1,10 +1,10 @@
 "use client";
 
-/* eslint-disable @next/next/no-img-element */
-/* eslint-disable react-hooks/set-state-in-effect */
-
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { toast } from "sonner";
+import { apiRequest } from "@/lib/api";
+import { isOngoingOrder } from "@/lib/orders-data";
 
 import { Navbar } from "@/components/navbar";
 import { RoleGuard } from "@/components/role-guard";
@@ -289,42 +289,47 @@ function StatCard({
 /* CUSTOMER DASHBOARD CONTENT */
 
 function CustomerContent() {
-  const { user } = useAuth();
-  const { orders } = useOrders();
+  const { user, token } = useAuth();
+  const { orders, refreshOrders, loading, error, cancelOrder, busy } = useOrders();
   const { canteens } = useMenu();
 
-  const [photo, setPhoto] = useState("");
   const [showAll, setShowAll] = useState(false);
-
-  const username = user?.username;
-
-  /* Load the same saved photo used by ProfileForm */
-
-  useEffect(() => {
-    try {
-      setPhoto(
-        username
-          ? localStorage.getItem(
-              `paddlergo-photo-${username}`
-            ) ?? ""
-          : ""
-      );
-    } catch {
-      setPhoto("");
-    }
-  }, [username]);
 
   const name = user?.name ?? "Customer";
 
   const initial =
     name.trim().charAt(0).toUpperCase() || "?";
 
-  /* Actual orders from the existing OrdersProvider */
+  useEffect(() => {
+    if (!token) return;
+    const url = new URL(window.location.href);
+    const payment = url.searchParams.get("payment");
+    const id = url.searchParams.get("order_id");
+    if (!id || !/^\d+$/.test(id) || !["success", "cancelled"].includes(payment ?? "")) return;
+    url.searchParams.delete("payment");
+    url.searchParams.delete("order_id");
+    window.history.replaceState(null, "", url);
+    if (payment === "cancelled") {
+      toast.info("Payment cancelled. Check the order status below.");
+      return;
+    }
+    apiRequest<{ message: string }>("/api/orders/" + id + "/verify-payment", { method: "POST", token })
+      .then(({ message }) => toast.success(message))
+      .catch((err) => toast.error(err.message))
+      .finally(refreshOrders);
+  }, [token, refreshOrders]);
 
-  const mine = orders.filter(
-    (order) => order.customer === user?.name
-  );
+  function cancelButton(id: string) {
+    return (
+      <button className="mt-2 block text-xs text-destructive underline" disabled={busy || loading}
+        onClick={() => {
+          const reason = window.prompt("Why are you cancelling this order?");
+          if (reason !== null) void cancelOrder(id, reason);
+        }}>Cancel order</button>
+    );
+  }
 
+  const mine = orders.filter((order) => order.customerId === user?.id);
   const totalOrders = mine.length;
 
   const completed = mine.filter(
@@ -332,7 +337,7 @@ function CustomerContent() {
   ).length;
 
   const ongoing = mine.filter(
-    (order) => order.status !== "Delivered"
+    (order) => isOngoingOrder(order.status)
   ).length;
 
   const displayedOrders = showAll
@@ -507,6 +512,8 @@ function CustomerContent() {
                 </p>
               </div>
 
+              <button className="t-nav text-sm text-primary hover:underline" disabled={loading || busy}
+                onClick={() => void refreshOrders()}>{loading ? "Refreshing…" : "Refresh orders"}</button>
               {mine.length > 5 && (
                 <button
                   type="button"
@@ -529,7 +536,7 @@ function CustomerContent() {
 
             {/* EMPTY ORDER STATE */}
 
-            {mine.length === 0 ? (
+            {error ? <p className="p-5" role="alert">{error}</p> : loading && !mine.length ? <p className="p-5">Loading orders…</p> : mine.length === 0 ? (
               <div className="mx-5 mb-5 rounded-xl border border-dashed border-border bg-background/50 px-5 py-12 text-center">
                 <div className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-muted text-primary">
                   <Icon
@@ -594,7 +601,7 @@ function CustomerContent() {
                             </p>
 
                             <p className="t-nav mt-1 text-sm">
-                              {getCanteenName(
+                              {order.canteenName ?? getCanteenName(
                                 order.canteenId
                               )}
                             </p>
@@ -624,15 +631,15 @@ function CustomerContent() {
                           <td className="px-4 py-5 align-top">
                             <span className="t-price whitespace-nowrap text-lg text-primary">
                               ₱
-                              {order.subtotal +
-                                order.runnerFee}
+                              {(order.totalAmount ?? order.subtotal + order.runnerFee).toFixed(2)}
                             </span>
                           </td>
 
                           <td className="px-4 py-5 align-top">
-                            <StatusBadge
-                              status={order.status}
-                            />
+                            <div>
+                              <StatusBadge status={order.status} />
+                              {order.status === "Pending" && cancelButton(order.id)}
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -655,15 +662,16 @@ function CustomerContent() {
                           </p>
 
                           <p className="t-nav mt-1 text-sm">
-                            {getCanteenName(
+                            {order.canteenName ?? getCanteenName(
                               order.canteenId
                             )}
                           </p>
                         </div>
 
-                        <StatusBadge
-                          status={order.status}
-                        />
+                        <div>
+                          <StatusBadge status={order.status} />
+                          {order.status === "Pending" && cancelButton(order.id)}
+                        </div>
                       </div>
 
                       <p className="t-desc mt-3 text-sm text-muted-foreground">
@@ -688,8 +696,7 @@ function CustomerContent() {
                       <div className="mt-4 border-t border-border/50 pt-3">
                         <p className="t-price text-lg text-primary">
                           ₱
-                          {order.subtotal +
-                            order.runnerFee}
+                          {(order.totalAmount ?? order.subtotal + order.runnerFee).toFixed(2)}
                         </p>
                       </div>
                     </div>
@@ -755,19 +762,11 @@ function CustomerContent() {
               </span>
             </div>
 
-            {/* Profile photo and account information */}
+            {/* Initial-based avatar and account information */}
 
             <div className="relative px-5 pb-5 text-center">
               <div className="relative mx-auto -mt-11 grid h-[88px] w-[88px] place-items-center overflow-hidden rounded-full border-4 border-white bg-secondary text-3xl font-bold text-primary shadow-sm">
-                {photo ? (
-                  <img
-                    src={photo}
-                    alt={`${name}'s profile photo`}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  initial
-                )}
+                {initial}
               </div>
 
               <h2 className="t-section mt-3 break-words text-xl text-primary">

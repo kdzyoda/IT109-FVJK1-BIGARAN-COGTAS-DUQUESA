@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/password-input";
 import { useAuth } from "@/components/auth-provider";
+import { MathCaptcha, type CaptchaValue } from "@/components/math-captcha";
 import { ApiError } from "@/lib/api";
 import { EMAIL_RE, USERNAME_RE } from "@/lib/validation";
 
@@ -18,6 +19,7 @@ const LOGIN_HINT = "Enter a valid username (5-30 letters, numbers or underscores
 
 export function LoginForm() {
   const router = useRouter();
+  const [captcha, setCaptcha] = useState<CaptchaValue | null>(null);
   const { login } = useAuth();
   const [loginValue, setLoginValue] = useState("");
   const [password, setPassword] = useState("");
@@ -35,9 +37,10 @@ export function LoginForm() {
     setFormError("");
     if (Object.keys(found).length > 0) return;
 
+    if (!captcha) return;
     setLoading(true);
     try {
-      const user = await login(value, password);
+      const user = await login(value, password, captcha);
       toast.success(`Welcome, ${user.name}!`);
       router.push(`/dashboard/${user.role}`);
     } catch (err) {
@@ -79,7 +82,9 @@ export function LoginForm() {
         </p>
       )}
 
-      <Button type="submit" size="lg" variant="secondary" className="w-full" disabled={loading}>
+      <MathCaptcha forAuth onChange={setCaptcha} />
+
+      <Button type="submit" size="lg" variant="secondary" className="w-full" disabled={loading || !captcha}>
         {loading ? "Signing in..." : "Sign in"}
       </Button>
 

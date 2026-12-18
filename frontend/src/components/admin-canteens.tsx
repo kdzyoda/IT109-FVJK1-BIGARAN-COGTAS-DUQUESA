@@ -27,9 +27,8 @@ export function AdminCanteens() {
         <CanteenForm
           key={editing === "new" ? "new" : editing.id}
           canteen={editing === "new" ? undefined : editing}
-          onSave={(v) => {
-            saveCanteen(v);
-            setEditing(null);
+          onSave={async (v) => {
+            if (await saveCanteen(v)) setEditing(null);
           }}
           onCancel={() => setEditing(null)}
         />
@@ -37,7 +36,7 @@ export function AdminCanteens() {
 
       <div className="grid gap-4 md:grid-cols-2">
         {canteens.map((c) => {
-          const place = [c.location?.barangay?.name, c.location?.city?.name].filter(Boolean).join(", ");
+          const place = c.physicalAddress;
           return (
             <Card key={c.id}>
               <CardContent className="flex gap-4 pt-6">

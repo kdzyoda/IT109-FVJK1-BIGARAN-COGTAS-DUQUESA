@@ -26,7 +26,7 @@ function CanteensContent() {
   const [search, setSearch] = useState("");
 
   const [filter, setFilter] = useState<
-    "All" | "Active" | "Inactive"
+    "All" | "Active" | "Pending" | "Inactive"
   >("All");
 
   const active = canteens.filter((c) => c.active);
@@ -40,7 +40,7 @@ function CanteensContent() {
     const matchesFilter =
       filter === "All" ||
       (filter === "Active" && c.active) ||
-      (filter === "Inactive" && !c.active);
+      filter.toLowerCase() === c.status;
 
     return matchesSearch && matchesFilter;
   });
@@ -122,9 +122,8 @@ function CanteensContent() {
               <CanteenForm
                 key={editing === "new" ? "new" : editing.id}
                 canteen={editing === "new" ? undefined : editing}
-                onSave={(value) => {
-                  saveCanteen(value);
-                  setEditing(null);
+                onSave={async (value) => {
+                  if (await saveCanteen(value)) setEditing(null);
                 }}
                 onCancel={() => setEditing(null)}
               />
@@ -144,7 +143,7 @@ function CanteensContent() {
         />
 
         <div className="flex flex-nowrap gap-2 overflow-x-auto">
-          {(["All", "Active", "Inactive"] as const).map((item) => (
+          {(["All", "Active", "Pending", "Inactive"] as const).map((item) => (
             <button
               key={item}
               type="button"
@@ -199,7 +198,7 @@ function CanteensContent() {
                       : "bg-gray-100 text-gray-600"
                   }`}
                 >
-                  {canteen.active ? "Active" : "Inactive"}
+                  {canteen.active ? "Active" : canteen.status === "pending" ? "Pending" : "Inactive"}
                 </span>
               </div>
             </div>
@@ -229,7 +228,7 @@ function CanteensContent() {
                 onClick={() => {
                   if (
                     window.confirm(
-                      `${canteen.active ? "Deactivate" : "Activate"} ${canteen.name}?`
+                      `${canteen.active ? "Deactivate" : canteen.status === "pending" ? "Approve" : "Reactivate"} ${canteen.name}?`
                     )
                   ) {
                     setCanteenActive(
@@ -239,7 +238,7 @@ function CanteensContent() {
                   }
                 }}
               >
-                {canteen.active ? "Deactivate" : "Activate"}
+                {canteen.active ? "Deactivate" : canteen.status === "pending" ? "Approve" : "Reactivate"}
               </Button>
             </div>
           </article>

@@ -7,6 +7,7 @@ import { useOrders } from "@/components/orders-provider";
 import { useMenu } from "@/components/menu-provider";
 import {
   ORDER_STATUSES,
+  isOngoingOrder,
   type OrderStatus,
 } from "@/lib/orders-data";
 
@@ -67,7 +68,7 @@ function OrdersContent() {
             value: orders.filter(
               (o) =>
                 o.status !== "Pending" &&
-                o.status !== "Delivered"
+                isOngoingOrder(o.status)
             ).length,
           },
           {

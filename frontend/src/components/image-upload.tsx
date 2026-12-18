@@ -1,9 +1,12 @@
+
 "use client";
 /* eslint-disable @next/next/no-img-element */
 
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/components/auth-provider";
+import { apiRequest } from "@/lib/api";
 
 const MAX_MB = 5;
 
@@ -19,69 +22,15 @@ type Props = {
   onChange: (url: string | undefined) => void;
 };
 
-function processImage(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-
-    reader.onerror = () => {
-      reject(new Error("Unable to read image."));
-    };
-
-    reader.onload = () => {
-      const img = new Image();
-
-      img.onerror = () => {
-        reject(new Error("Invalid image file."));
-      };
-
-      img.onload = () => {
-        try {
-          const MAX_SIZE = 1200;
-
-          const scale = Math.min(
-            MAX_SIZE / img.width,
-            MAX_SIZE / img.height,
-            1
-          );
-
-          const canvas = document.createElement("canvas");
-
-          canvas.width = Math.max(
-            1,
-            Math.round(img.width * scale)
-          );
-
-          canvas.height = Math.max(
-            1,
-            Math.round(img.height * scale)
-          );
-
-          const ctx = canvas.getContext("2d");
-
-          if (!ctx) {
-            throw new Error("Unable to process image.");
-          }
-
-          ctx.drawImage(
-            img,
-            0,
-            0,
-            canvas.width,
-            canvas.height
-          );
-
-          resolve(canvas.toDataURL("image/webp", 0.85));
-        } catch (error) {
-          reject(error);
-        }
-      };
-
-      img.src = String(reader.result);
-    };
-
-    reader.readAsDataURL(file);
-  });
-}
+type UploadResponse = {
+  success: boolean;
+  message?: string;
+  data?: {
+    url: string;
+    object_key: string;
+    provider: string;
+  };
+};
 
 export function ImageUpload({
   label,
@@ -89,6 +38,7 @@ export function ImageUpload({
   onChange,
 }: Props) {
   const input = useRef<HTMLInputElement>(null);
+  const { token } = useAuth();
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -104,9 +54,15 @@ export function ImageUpload({
 
     setError("");
 
+    if (!token) {
+      const message = "Please sign in before uploading.";
+      setError(message);
+      toast.error(message);
+      return;
+    }
+
     if (!TYPES.includes(file.type)) {
       const message = "Use a JPG, PNG or WebP image.";
-
       setError(message);
       toast.error(message);
       return;
@@ -114,7 +70,6 @@ export function ImageUpload({
 
     if (file.size > MAX_MB * 1024 * 1024) {
       const message = `Image must be ${MAX_MB} MB or smaller.`;
-
       setError(message);
       toast.error(message);
       return;
@@ -123,14 +78,35 @@ export function ImageUpload({
     setBusy(true);
 
     try {
-      const image = await processImage(file);
+      const formData = new FormData();
 
-      onChange(image);
+      formData.append("file", file);
 
-      toast.success("Photo added successfully.");
-    } catch {
+      const folder = label.toLowerCase().includes("logo")
+        ? "canteen-logos"
+        : "menu-items";
+
+      formData.append("folder", folder);
+
+      const result = await apiRequest<UploadResponse>("/api/uploads", {
+        method: "POST", token, body: formData,
+      });
+
+      if (!result.success || !result.data?.url) {
+        throw new Error(
+          result.message ?? "Image upload failed. Please try again."
+        );
+      }
+
+      // Save the permanent storage URL in the parent form.
+      onChange(result.data.url);
+
+      toast.success("Photo uploaded successfully.");
+    } catch (err) {
       const message =
-        "Unable to process this photo. Please try another image.";
+        err instanceof Error
+          ? err.message
+          : "Unable to upload photo.";
 
       setError(message);
       toast.error(message);
@@ -142,27 +118,22 @@ export function ImageUpload({
   function removeImage() {
     onChange(undefined);
     setError("");
-
-    toast.success("Photo removed.");
+    toast.success("Photo removed from the form.");
   }
 
   return (
     <div className="space-y-3">
-
-      <p className="t-nav text-sm">
-        {label}
-      </p>
+      <p className="t-nav text-sm">{label}</p>
 
       <div className="flex flex-wrap items-center gap-4 rounded-xl border border-border bg-[#fff8ef] p-4">
 
         {/* IMAGE PREVIEW */}
 
         <div className="flex h-28 w-28 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-muted sm:h-32 sm:w-32">
-
           {value ? (
             <img
               src={value}
-              alt="Food photo preview"
+              alt={`${label} preview`}
               className="h-full w-full object-cover"
             />
           ) : (
@@ -170,24 +141,21 @@ export function ImageUpload({
               No photo
             </span>
           )}
-
         </div>
 
         {/* IMAGE CONTROLS */}
 
         <div className="min-w-0 flex-1 space-y-3">
-
           <div>
-
             <p className="t-nav text-sm text-primary">
-              Food photo
+              {label}
             </p>
 
             <p className="t-desc mt-1 text-xs leading-relaxed text-muted-foreground">
               JPG, PNG or WebP.
               Maximum file size: 5 MB.
+              Photos are uploaded to Object Storage.
             </p>
-
           </div>
 
           <input
@@ -200,7 +168,6 @@ export function ImageUpload({
           />
 
           <div className="flex flex-wrap gap-2">
-
             <Button
               type="button"
               size="sm"
@@ -209,7 +176,7 @@ export function ImageUpload({
               onClick={() => input.current?.click()}
             >
               {busy
-                ? "Processing..."
+                ? "Uploading..."
                 : value
                   ? "Change photo"
                   : "Choose photo"}
@@ -227,11 +194,8 @@ export function ImageUpload({
                 Remove
               </Button>
             )}
-
           </div>
-
         </div>
-
       </div>
 
       {error && (
@@ -239,7 +203,6 @@ export function ImageUpload({
           {error}
         </p>
       )}
-
     </div>
   );
 }

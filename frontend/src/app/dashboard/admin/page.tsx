@@ -11,10 +11,14 @@ import { ORDER_STATUSES } from "@/lib/orders-data";
 
 const statusColors = {
   Pending: "bg-amber-500",
+  Paid: "bg-emerald-500",
+  Accepted: "bg-cyan-500",
   Preparing: "bg-blue-500",
-  "Ready for Pickup": "bg-violet-500",
+  "Ready for Pickup": "bg-purple-500",
   "Out for Delivery": "bg-orange-500",
   Delivered: "bg-green-500",
+  Cancelled: "bg-gray-500",
+  Rejected: "bg-red-500",
 };
 
 function AdminContent() {

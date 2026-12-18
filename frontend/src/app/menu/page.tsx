@@ -1,13 +1,13 @@
 "use client";
 /* eslint-disable @next/next/no-img-element */
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Navbar } from "@/components/navbar";
 import { CartPanel } from "@/components/cart-panel";
 import { useCart } from "@/components/cart-provider";
 import { useMenu } from "@/components/menu-provider";
-import { useAuth } from "@/components/auth-provider";
+import { RoleGuard } from "@/components/role-guard";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 
@@ -64,7 +64,7 @@ function MenuContent() {
   const searchParams = useSearchParams();
 
   const { add } = useCart();
-  const { canteens, items } = useMenu();
+  const { canteens, items, loading, error, refreshMenu } = useMenu();
 
   const [picked, setPicked] = useState<number | null>(null);
 
@@ -118,6 +118,8 @@ function MenuContent() {
 
       <main className="relative isolate mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-8 lg:py-8">
 
+        {loading && <p role="status">Loading menu…</p>}
+        {error && <p role="alert">{error} <Button onClick={refreshMenu}>Retry</Button></p>}
         {/* CAMPUS CANTEENS */}
 
         <section className="rounded-2xl border border-border bg-white p-5 shadow-sm sm:px-6 sm:py-5">
@@ -393,33 +395,6 @@ function MenuContent() {
   );
 }
 
-// PREVENT MANAGEMENT ACCOUNTS FROM OPENING CUSTOMER MENU
-
-function MenuAccess() {
-  const { user, ready } = useAuth();
-  const router = useRouter();
-
-  useEffect(() => {
-    if (!ready) return;
-
-    if (user && user.role !== "customer") {
-      router.replace(`/dashboard/${user.role}`);
-    }
-  }, [ready, user, router]);
-
-  if (!ready || (user && user.role !== "customer")) {
-    return (
-      <div className="grid min-h-screen place-items-center bg-background">
-        <p className="t-nav text-primary">
-          Loading...
-        </p>
-      </div>
-    );
-  }
-
-  return <MenuContent />;
-}
-
 export default function MenuPage() {
   return (
     <Suspense
@@ -431,7 +406,7 @@ export default function MenuPage() {
         </div>
       }
     >
-      <MenuAccess />
+      <RoleGuard role="customer"><MenuContent /></RoleGuard>
     </Suspense>
   );
 }

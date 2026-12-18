@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/password-input";
 import { useAuth } from "@/components/auth-provider";
+import { MathCaptcha, type CaptchaValue } from "@/components/math-captcha";
 import { ApiError } from "@/lib/api";
 import {
   EMAIL_RE,
@@ -39,6 +40,7 @@ const fields: { key: keyof Form; label: string; type: string; max: number; auto:
 
 export function RegisterForm() {
   const router = useRouter();
+  const [captcha, setCaptcha] = useState<CaptchaValue | null>(null);
   const { register } = useAuth();
   const [form, setForm] = useState<Form>({
     name: "",
@@ -71,9 +73,10 @@ export function RegisterForm() {
       return;
     }
 
+    if (!captcha) return;
     setLoading(true);
     try {
-      await register({ ...form, name: form.name.trim() });
+      await register({ ...form, ...captcha, name: form.name.trim() });
       toast.success("Account created! Please sign in.");
       router.push("/login");
     } catch (err) {
@@ -120,7 +123,9 @@ export function RegisterForm() {
         </div>
       ))}
 
-      <Button type="submit" size="lg" variant="secondary" className="w-full" disabled={loading}>
+      <MathCaptcha forAuth onChange={setCaptcha} />
+
+      <Button type="submit" size="lg" variant="secondary" className="w-full" disabled={loading || !captcha}>
         {loading ? "Creating account..." : "Create account"}
       </Button>
 

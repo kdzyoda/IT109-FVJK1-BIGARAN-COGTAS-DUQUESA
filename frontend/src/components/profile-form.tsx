@@ -1,44 +1,63 @@
 "use client";
 
-/* eslint-disable react-hooks/set-state-in-effect */
-/* eslint-disable @next/next/no-img-element */
-
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { PasswordInput } from "@/components/password-input";
 import { useAuth } from "@/components/auth-provider";
+import { AddressFields } from "@/components/address-fields";
 import { ApiError, apiRequest } from "@/lib/api";
-import { PASSWORD_HINT, PASSWORD_RE } from "@/lib/validation";
-
-const MAX_MB = 3;
-const TYPES = ["image/jpeg", "image/png", "image/webp"];
-const SIZE = 256;
-const PASSWORD_ENDPOINT = "/api/user/password";
+import {
+  type Address,
+  type Place,
+  emptyAddress,
+} from "@/lib/psgc";
 
 const ROLE_TEXT: Record<string, string> = {
   customer: "Customer",
   vendor: "Vendor",
   runner: "Delivery runner",
+  deliveryperson: "Delivery runner",
   admin: "Admin",
 };
 
-type PwField = "current" | "next" | "confirm";
-type PwErrors = Partial<Record<PwField, string>>;
+type Profile = {
+  id: number;
+  name: string;
+  username: string;
+  email: string;
+  role: string;
+  is_active: boolean;
+
+  psgc_region_code: string | null;
+  psgc_region_name: string | null;
+
+  psgc_province_code: string | null;
+  psgc_province_name: string | null;
+
+  psgc_city_code: string | null;
+  psgc_city_name: string | null;
+
+  psgc_barangay_code: string | null;
+  psgc_barangay_name: string | null;
+};
+
+type ProfileResponse = {
+  success: boolean;
+  message?: string;
+  data: Profile;
+};
 
 type IconName =
   | "user"
-  | "camera"
   | "mail"
-  | "phone"
-  | "lock"
   | "edit"
   | "shield"
-  | "calendar"
-  | "save";
+  | "save"
+  | "location"
+  | "warning";
 
 function Icon({
   name,
@@ -55,28 +74,10 @@ function Icon({
       </>
     ),
 
-    camera: (
-      <>
-        <path d="M3 8h4l2-3h6l2 3h4v11H3z" />
-        <circle cx="12" cy="13" r="3.5" />
-      </>
-    ),
-
     mail: (
       <>
         <rect x="3" y="5" width="18" height="14" rx="2" />
         <path d="m3 7 9 6 9-6" />
-      </>
-    ),
-
-    phone: (
-      <path d="M22 16.9v3a2 2 0 0 1-2.2 2 18 18 0 0 1-7.8-2.8 18 18 0 0 1-5.5-5.5A18 18 0 0 1 3.7 5.8 2 2 0 0 1 5.7 3h3a2 2 0 0 1 2 1.7l.7 3a2 2 0 0 1-.6 2l-1.3 1.3a14 14 0 0 0 5.5 5.5l1.3-1.3a2 2 0 0 1 2-.6l3 .7a2 2 0 0 1 1.6z" />
-    ),
-
-    lock: (
-      <>
-        <rect x="5" y="11" width="14" height="10" rx="2" />
-        <path d="M8 11V8a4 4 0 0 1 8 0v3" />
       </>
     ),
 
@@ -91,18 +92,25 @@ function Icon({
       </>
     ),
 
-    calendar: (
-      <>
-        <rect x="3" y="5" width="18" height="16" rx="2" />
-        <path d="M16 3v4M8 3v4M3 10h18" />
-      </>
-    ),
-
     save: (
       <>
         <path d="M5 3h11l3 3v15H5z" />
         <path d="M8 3v5h7V3" />
         <rect x="8" y="13" width="8" height="6" />
+      </>
+    ),
+
+    location: (
+      <>
+        <path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0z" />
+        <circle cx="12" cy="10" r="2.5" />
+      </>
+    ),
+
+    warning: (
+      <>
+        <path d="M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+        <path d="M12 9v4M12 17h.01" />
       </>
     ),
   };
@@ -123,54 +131,55 @@ function Icon({
   );
 }
 
-// Resize profile photos before saving.
-function toSquareDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-
-    img.onload = () => {
-      const side = Math.min(img.width, img.height);
-      const canvas = document.createElement("canvas");
-
-      canvas.width = SIZE;
-      canvas.height = SIZE;
-
-      const ctx = canvas.getContext("2d");
-
-      if (!ctx) {
-        URL.revokeObjectURL(url);
-        reject(new Error("canvas"));
-        return;
-      }
-
-      ctx.drawImage(
-        img,
-        (img.width - side) / 2,
-        (img.height - side) / 2,
-        side,
-        side,
-        0,
-        0,
-        SIZE,
-        SIZE
-      );
-
-      URL.revokeObjectURL(url);
-
-      resolve(canvas.toDataURL("image/jpeg", 0.85));
-    };
-
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error("image"));
-    };
-
-    img.src = url;
-  });
+// Convert backend PSGC fields into AddressFields values.
+function toPlace(
+  code: string | null,
+  name: string | null
+): Place | null {
+  return code && name ? { code, name } : null;
 }
 
-// Personal information field.
+function toAddress(profile: Profile): Address {
+  return {
+    region: toPlace(
+      profile.psgc_region_code,
+      profile.psgc_region_name
+    ),
+
+    province: toPlace(
+      profile.psgc_province_code,
+      profile.psgc_province_name
+    ),
+
+    city: toPlace(
+      profile.psgc_city_code,
+      profile.psgc_city_name
+    ),
+
+    barangay: toPlace(
+      profile.psgc_barangay_code,
+      profile.psgc_barangay_name
+    ),
+  };
+}
+
+// Convert AddressFields values into Laravel request fields.
+function addressPayload(address: Address) {
+  return {
+    psgc_region_code: address.region?.code ?? null,
+    psgc_region_name: address.region?.name ?? null,
+
+    psgc_province_code: address.province?.code ?? null,
+    psgc_province_name: address.province?.name ?? null,
+
+    psgc_city_code: address.city?.code ?? null,
+    psgc_city_name: address.city?.name ?? null,
+
+    psgc_barangay_code: address.barangay?.code ?? null,
+    psgc_barangay_name: address.barangay?.name ?? null,
+  };
+}
+
 function InfoRow({
   icon,
   label,
@@ -203,259 +212,212 @@ const outlineBtn =
   "border-primary/30 bg-white text-primary hover:bg-[#fdf0e0]";
 
 export function ProfileForm() {
-  const { user, token, ready } = useAuth();
+  const router = useRouter();
 
-  const picker = useRef<HTMLInputElement>(null);
+  const { user, token, ready, signOut, refreshUser } =
+    useAuth();
 
-  const [loaded, setLoaded] = useState(false);
-  const [photo, setPhoto] = useState("");
-  const [draft, setDraft] = useState("");
+  const [profile, setProfile] = useState<Profile | null>(
+    null
+  );
 
-  const [contact, setContact] = useState("");
-  const [draftContact, setDraftContact] = useState("");
-  const [contactError, setContactError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
 
   const [editing, setEditing] = useState(false);
-  const [photoBusy, setPhotoBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
 
-  const [showPw, setShowPw] = useState(false);
+  const [draftName, setDraftName] = useState("");
+  const [draftAddress, setDraftAddress] =
+    useState<Address>(emptyAddress);
 
-  const [pw, setPw] = useState({
-    current: "",
-    next: "",
-    confirm: "",
-  });
+  const [nameError, setNameError] = useState("");
+  const [addressError, setAddressError] = useState("");
 
-  const [pwErrors, setPwErrors] = useState<PwErrors>({});
-  const [pwBusy, setPwBusy] = useState(false);
+  const [confirmDeactivate, setConfirmDeactivate] =
+    useState(false);
 
-  const photoKey = user
-    ? `paddlergo-photo-${user.username}`
-    : "";
+  const [deactivating, setDeactivating] = useState(false);
 
-  const contactKey = user
-    ? `paddlergo-contact-${user.username}`
-    : "";
-
-  // Load saved profile photo and contact number.
+  // Load the actual profile from Laravel.
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !token) return;
 
-    try {
-      setPhoto(
-        photoKey ? localStorage.getItem(photoKey) ?? "" : ""
-      );
+    let alive = true;
 
-      setContact(
-        contactKey
-          ? localStorage.getItem(contactKey) ?? ""
-          : ""
-      );
-    } catch {
-      setPhoto("");
-      setContact("");
+    async function loadProfile() {
+      try {
+        const response = await apiRequest<ProfileResponse>(
+          "/api/profile",
+          { token }
+        );
+
+        if (!alive) return;
+
+        setProfile(response.data);
+        setLoadError("");
+      } catch (err) {
+        if (!alive) return;
+
+        setLoadError(
+          err instanceof ApiError
+            ? err.message
+            : "Could not load your profile."
+        );
+      } finally {
+        if (alive) setLoading(false);
+      }
     }
 
-    setEditing(false);
-    setShowPw(false);
+    void loadProfile();
 
-    setPw({
-      current: "",
-      next: "",
-      confirm: "",
-    });
+    return () => {
+      alive = false;
+    };
+  }, [ready, token, reloadKey]);
 
-    setPwErrors({});
-    setContactError("");
-    setLoaded(true);
-  }, [ready, photoKey, contactKey]);
-
-  // Close and reset password form.
-  function resetPassword() {
-    setShowPw(false);
-
-    setPw({
-      current: "",
-      next: "",
-      confirm: "",
-    });
-
-    setPwErrors({});
+  function retry() {
+    setLoading(true);
+    setLoadError("");
+    setReloadKey((value) => value + 1);
   }
 
-  // Start editing profile.
+  // Start editing using saved backend values.
   function startEdit() {
-    resetPassword();
-    setDraft(photo);
-    setDraftContact(contact);
-    setContactError("");
+    if (!profile) return;
+
+    setDraftName(profile.name);
+    setDraftAddress(toAddress(profile));
+
+    setNameError("");
+    setAddressError("");
+    setConfirmDeactivate(false);
     setEditing(true);
   }
 
-  // Cancel profile editing.
+  // Discard unsaved changes.
   function cancel() {
-    setDraft(photo);
-    setDraftContact(contact);
-    setContactError("");
+    if (!profile) return;
+
+    setDraftName(profile.name);
+    setDraftAddress(toAddress(profile));
+
+    setNameError("");
+    setAddressError("");
     setEditing(false);
   }
 
-  // Select profile photo.
-  async function pick(
-    e: React.ChangeEvent<HTMLInputElement>
-  ) {
-    const file = e.target.files?.[0];
+  // Save supported profile fields to Laravel.
+  async function save() {
+    if (!profile || !token || saving) return;
 
-    e.target.value = "";
+    const name = draftName.trim();
 
-    if (!file) return;
+    setNameError("");
+    setAddressError("");
 
-    if (!TYPES.includes(file.type)) {
-      toast.error("Use a JPG, PNG or WEBP image.");
+    if (!name) {
+      setNameError("Full name is required.");
       return;
     }
 
-    if (file.size > MAX_MB * 1024 * 1024) {
-      toast.error(
-        `Image must be ${MAX_MB} MB or smaller.`
-      );
+    if (name.length > 255) {
+      setNameError("Full name must not exceed 255 characters.");
       return;
     }
 
-    setPhotoBusy(true);
+    setSaving(true);
 
     try {
-      const resized = await toSquareDataUrl(file);
-      setDraft(resized);
-    } catch {
-      toast.error("Could not read that image.");
-    } finally {
-      setPhotoBusy(false);
-    }
-  }
-
-  // Save profile photo and contact number.
-  function save() {
-    if (!user || photoBusy) return;
-
-    const number = draftContact
-      .trim()
-      .replace(/[\s-]/g, "");
-
-    const contactPattern = /^(09\d{9}|\+639\d{9})$/;
-
-    if (number && !contactPattern.test(number)) {
-      setContactError(
-        "Enter a valid mobile number, such as 09123456789."
+      const response = await apiRequest<ProfileResponse>(
+        "/api/profile",
+        {
+          method: "PATCH",
+          token,
+          body: {
+            name,
+            ...addressPayload(draftAddress),
+          },
+        }
       );
-      return;
-    }
 
-    setContactError("");
-
-    try {
-      if (draft) {
-        localStorage.setItem(photoKey, draft);
-      } else {
-        localStorage.removeItem(photoKey);
-      }
-
-      if (number) {
-        localStorage.setItem(contactKey, number);
-      } else {
-        localStorage.removeItem(contactKey);
-      }
-
-      setPhoto(draft);
-      setContact(number);
+      setProfile(response.data);
       setEditing(false);
 
-      toast.success("Profile saved");
-    } catch {
-      toast.error("Could not save your profile.");
-    }
-  }
+      // Synchronize the name shown in the navbar and dashboard.
+      try {
+        await refreshUser();
+      } catch {
+        toast.warning(
+          "Profile saved. Refresh the page to update your account display."
+        );
+        return;
+      }
 
-  // Change account password.
-  async function changePassword(e: React.FormEvent) {
-    e.preventDefault();
-
-    const found: PwErrors = {};
-
-    if (!pw.current) {
-      found.current = "Enter your current password.";
-    }
-
-    if (!PASSWORD_RE.test(pw.next)) {
-      found.next = PASSWORD_HINT;
-    } else if (pw.next === pw.current) {
-      found.next =
-        "Choose a password different from the current one.";
-    }
-
-    if (pw.next !== pw.confirm) {
-      found.confirm = "Passwords do not match.";
-    }
-
-    setPwErrors(found);
-
-    if (Object.keys(found).length > 0) return;
-
-    setPwBusy(true);
-
-    try {
-      await apiRequest(PASSWORD_ENDPOINT, {
-        method: "PUT",
-        token,
-        body: {
-          current_password: pw.current,
-          password: pw.next,
-          password_confirmation: pw.confirm,
-        },
-      });
-
-      toast.success("Password updated");
-      resetPassword();
+      toast.success(
+        response.message ?? "Profile updated successfully."
+      );
     } catch (err) {
       if (err instanceof ApiError) {
-        if (err.status === 404 || err.status === 405) {
-          toast.error(
-            "Changing the password isn't available on the server yet."
-          );
-        } else {
-          const server: PwErrors = {};
+        const fields = err.fieldErrors;
 
-          if (err.fieldErrors?.current_password) {
-            server.current =
-              err.fieldErrors.current_password[0];
-          }
-
-          if (err.fieldErrors?.password) {
-            server.next =
-              err.fieldErrors.password[0];
-          }
-
-          if (err.fieldErrors?.password_confirmation) {
-            server.confirm =
-              err.fieldErrors.password_confirmation[0];
-          }
-
-          setPwErrors(server);
-
-          if (Object.keys(server).length === 0) {
-            toast.error(err.message);
-          }
+        if (fields.name) {
+          setNameError(fields.name[0]);
         }
+
+        const addressMessages = Object.entries(fields)
+          .filter(([key]) => key.startsWith("psgc_"))
+          .flatMap(([, messages]) => messages);
+
+        if (addressMessages.length > 0) {
+          setAddressError(addressMessages[0]);
+        }
+
+        toast.error(err.message);
       } else {
-        toast.error("Could not update your password.");
+        toast.error("Could not save your profile.");
       }
     } finally {
-      setPwBusy(false);
+      setSaving(false);
     }
   }
 
-  // Loading state.
-  if (!ready || !loaded) {
+  // Deactivate the actual account and end the session.
+  async function deactivate() {
+    if (!token || deactivating) return;
+
+    setDeactivating(true);
+
+    try {
+      const response = await apiRequest<{
+        success: boolean;
+        message: string;
+      }>("/api/profile/deactivate", {
+        method: "PATCH",
+        token,
+      });
+
+      await signOut();
+
+      toast.success(
+        response.message ?? "Account deactivated successfully."
+      );
+
+      router.replace("/login");
+    } catch (err) {
+      toast.error(
+        err instanceof ApiError
+          ? err.message
+          : "Could not deactivate your account."
+      );
+    } finally {
+      setDeactivating(false);
+    }
+  }
+
+  // Authentication loading state.
+  if (!ready) {
     return (
       <div className="rounded-2xl border bg-white p-6 text-center">
         <p className="t-desc text-muted-foreground">
@@ -466,7 +428,7 @@ export function ProfileForm() {
   }
 
   // Guest state.
-  if (!user) {
+  if (!user || !token) {
     return (
       <div className="rounded-2xl border bg-white p-6 text-center">
         <p className="t-desc mb-4">
@@ -485,13 +447,47 @@ export function ProfileForm() {
     );
   }
 
-  const initial = (user.name || "?")
-    .trim()
-    .charAt(0)
-    .toUpperCase();
+  // Profile loading state.
+  if (loading) {
+    return (
+      <div className="rounded-2xl border bg-white p-6 text-center">
+        <p className="t-desc text-muted-foreground">
+          Loading your profile...
+        </p>
+      </div>
+    );
+  }
 
-  const shown = editing ? draft : photo;
-  const role = ROLE_TEXT[user.role] ?? user.role;
+  // API error state.
+  if (loadError || !profile) {
+    return (
+      <div className="space-y-4 rounded-2xl border bg-white p-6 text-center">
+        <p className="text-sm text-destructive">
+          {loadError || "Profile could not be loaded."}
+        </p>
+
+        <Button variant="secondary" onClick={retry}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+
+  const initial =
+    profile.name.trim().charAt(0).toUpperCase() || "?";
+
+  const role = ROLE_TEXT[profile.role] ?? profile.role;
+
+  const savedAddress = toAddress(profile);
+
+  const addressText = [
+    savedAddress.barangay?.name,
+    savedAddress.city?.name,
+    savedAddress.province?.name,
+    savedAddress.region?.name,
+  ]
+    .filter(Boolean)
+    .join(", ");
 
   return (
     <div className="overflow-hidden rounded-2xl border border-border bg-white shadow-sm">
@@ -526,104 +522,34 @@ export function ProfileForm() {
 
           <div className="relative px-5 pb-5">
 
-            {/* PROFILE PHOTO */}
+            {/* INITIAL-BASED AVATAR */}
             <div className="relative mx-auto -mt-10 w-fit">
-              <div className="grid h-20 w-20 place-items-center overflow-hidden rounded-full border-4 border-white bg-secondary text-3xl font-bold text-primary shadow-sm">
-                {shown ? (
-                  <img
-                    src={shown}
-                    alt="Profile photo"
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  initial
-                )}
+              <div className="grid h-20 w-20 place-items-center rounded-full border-4 border-white bg-secondary text-3xl font-bold text-primary shadow-sm">
+                {initial}
               </div>
-
-              <button
-                type="button"
-                aria-label="Change profile photo"
-                disabled={photoBusy || pwBusy}
-                onClick={() => {
-                  if (!editing) startEdit();
-                  picker.current?.click();
-                }}
-                className="absolute bottom-0 right-0 grid h-7 w-7 place-items-center rounded-full border-2 border-white bg-primary text-white hover:bg-[#5a0d0d]"
-              >
-                <Icon
-                  name="camera"
-                  className="h-3.5 w-3.5"
-                />
-              </button>
-
-              <input
-                ref={picker}
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                className="hidden"
-                onChange={pick}
-              />
             </div>
 
             {/* NAME AND ROLE */}
             <div className="mt-3 text-center">
               <h2 className="t-section break-words text-xl text-primary">
-                {user.name}
+                {profile.name}
               </h2>
 
               <span className="t-nav mt-1.5 inline-flex rounded-full bg-[#f6e3cc] px-3 py-1 text-xs text-primary">
                 {role}
               </span>
+
+              <p className="mt-2 text-xs text-muted-foreground">
+                @{profile.username}
+              </p>
             </div>
-
-            {/* PHOTO EDITING */}
-            {editing && (
-              <div className="mt-3 space-y-2 text-center">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={photoBusy}
-                  className={outlineBtn}
-                  onClick={() => picker.current?.click()}
-                >
-                  <Icon
-                    name="camera"
-                    className="h-3.5 w-3.5"
-                  />
-
-                  {photoBusy
-                    ? "Processing..."
-                    : shown
-                      ? "Change photo"
-                      : "Add photo"}
-                </Button>
-
-                {draft && (
-                  <button
-                    type="button"
-                    disabled={photoBusy}
-                    onClick={() => setDraft("")}
-                    className="block w-full text-xs text-primary hover:underline"
-                  >
-                    Remove photo
-                  </button>
-                )}
-
-                <p className="text-xs text-muted-foreground">
-                  JPG, PNG or WEBP. Max 3 MB.
-                </p>
-              </div>
-            )}
 
             {/* PROFILE ACTIONS */}
             <div className="mt-4 space-y-2 border-t border-border/70 pt-4">
-
-              {/* EDIT PROFILE BUTTON */}
               <Button
                 type="button"
                 variant="secondary"
-                disabled={editing || pwBusy}
+                disabled={editing || saving || deactivating}
                 onClick={startEdit}
                 className="h-9 w-full gap-2 rounded-lg text-sm"
               >
@@ -635,32 +561,6 @@ export function ProfileForm() {
                 {editing
                   ? "Editing profile"
                   : "Edit profile"}
-              </Button>
-
-              {/* CHANGE PASSWORD BUTTON */}
-              <Button
-                type="button"
-                variant="outline"
-                disabled={editing || pwBusy}
-                aria-expanded={showPw}
-                aria-controls="password-form"
-                onClick={() => {
-                  if (showPw) {
-                    resetPassword();
-                  } else {
-                    setShowPw(true);
-                  }
-                }}
-                className={`h-9 w-full gap-2 rounded-lg text-sm ${outlineBtn}`}
-              >
-                <Icon
-                  name="lock"
-                  className="h-3.5 w-3.5"
-                />
-
-                {showPw
-                  ? "Close password form"
-                  : "Change password"}
               </Button>
             </div>
           </div>
@@ -693,74 +593,97 @@ export function ProfileForm() {
           <div className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
 
             <InfoRow icon="user" label="Full name">
-              {user.name}
-            </InfoRow>
-
-            <InfoRow icon="user" label="Username">
-              {user.username}
-            </InfoRow>
-
-            <InfoRow icon="mail" label="Email address">
-              {user.email || "No email on file"}
-            </InfoRow>
-
-            <InfoRow icon="phone" label="Contact number">
               {editing ? (
                 <div className="space-y-1.5">
                   <Input
-                    id="contact-number"
-                    aria-label="Contact number"
-                    aria-invalid={!!contactError}
-                    type="tel"
-                    autoComplete="tel"
-                    inputMode="tel"
-                    value={draftContact}
+                    id="profile-name"
+                    aria-label="Full name"
+                    aria-invalid={!!nameError}
+                    autoComplete="name"
+                    value={draftName}
+                    maxLength={255}
+                    disabled={saving}
                     onChange={(e) => {
-                      setDraftContact(e.target.value);
-                      setContactError("");
+                      setDraftName(e.target.value);
+                      setNameError("");
                     }}
-                    placeholder="09123456789"
-                    maxLength={20}
                     className="mt-1 h-9 rounded-lg bg-[#fffaf5]"
                   />
 
-                  {contactError && (
+                  {nameError && (
                     <p className="text-xs font-normal text-destructive">
-                      {contactError}
+                      {nameError}
                     </p>
                   )}
-
-                  <p className="text-xs font-normal text-muted-foreground">
-                    Philippine mobile number
-                  </p>
                 </div>
               ) : (
-                contact || (
-                  <span className="font-normal text-muted-foreground">
-                    Not provided
-                  </span>
-                )
+                profile.name
               )}
+            </InfoRow>
+
+            <InfoRow icon="user" label="Username">
+              {profile.username}
+            </InfoRow>
+
+            <InfoRow icon="mail" label="Email address">
+              {profile.email}
             </InfoRow>
 
             <InfoRow icon="shield" label="Account type">
               {role}
             </InfoRow>
-
-            <InfoRow icon="calendar" label="Member since">
-              <span className="font-normal text-muted-foreground">
-                Not available
-              </span>
-            </InfoRow>
           </div>
 
-          {/* SAVE AND CANCEL PROFILE EDITING */}
+          {/* ADDRESS SECTION */}
+          <section className="mt-4 border-t border-border/70 pt-5">
+            <div className="flex items-center gap-3">
+              <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#f8e9d8] text-primary">
+                <Icon
+                  name="location"
+                  className="h-4 w-4"
+                />
+              </div>
+
+              <div>
+                <h3 className="t-section text-lg text-primary">
+                  Personal address
+                </h3>
+
+                <p className="t-desc mt-0.5 text-xs text-muted-foreground">
+                  Manage your Philippine address information.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4">
+              {editing ? (
+                <fieldset disabled={saving}>
+                  <AddressFields
+                    value={draftAddress}
+                    onChange={(address) => {
+                      setDraftAddress(address);
+                      setAddressError("");
+                    }}
+                    error={addressError}
+                  />
+                </fieldset>
+              ) : (
+                <div className="rounded-xl border border-border/70 bg-[#fffaf4] p-4">
+                  <p className="text-sm">
+                    {addressText || "No address provided."}
+                  </p>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* SAVE AND CANCEL */}
           {editing && (
-            <div className="mt-3 flex flex-wrap justify-end gap-2 border-t border-border/70 pt-4">
+            <div className="mt-5 flex flex-wrap justify-end gap-2 border-t border-border/70 pt-4">
               <Button
                 type="button"
                 variant="outline"
-                disabled={photoBusy}
+                disabled={saving}
                 onClick={cancel}
                 className={`h-9 rounded-lg px-5 ${outlineBtn}`}
               >
@@ -770,8 +693,8 @@ export function ProfileForm() {
               <Button
                 type="button"
                 variant="secondary"
-                disabled={photoBusy}
-                onClick={save}
+                disabled={saving}
+                onClick={() => void save()}
                 className="h-9 gap-2 rounded-lg px-5"
               >
                 <Icon
@@ -779,140 +702,86 @@ export function ProfileForm() {
                   className="h-4 w-4"
                 />
 
-                Save changes
+                {saving ? "Saving..." : "Save changes"}
               </Button>
             </div>
           )}
 
-          {/* PASSWORD SECTION */}
-          {/* Only visible when Change password is clicked */}
-          {showPw && (
-            <section
-              id="password-form"
-              className="mt-4 border-t border-border/70 pt-5"
-            >
-              {/* PASSWORD FORM HEADING */}
+          {/* ACCOUNT DEACTIVATION */}
+          {!editing && (
+            <section className="mt-6 border-t border-border/70 pt-5">
               <div className="flex items-center gap-3">
-                <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#f8e9d8] text-primary">
+                <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-destructive/10 text-destructive">
                   <Icon
-                    name="lock"
+                    name="warning"
                     className="h-4 w-4"
                   />
                 </div>
 
                 <div>
                   <h3 className="t-section text-lg text-primary">
-                    Change password
+                    Account management
                   </h3>
 
                   <p className="t-desc mt-0.5 text-xs text-muted-foreground">
-                    Update your password to keep your account secure.
+                    Manage your account status.
                   </p>
                 </div>
               </div>
 
-              {/* PASSWORD FORM */}
-              <form
-                onSubmit={changePassword}
-                className="mt-5 space-y-4"
-                noValidate
-              >
-                {/* CURRENT PASSWORD */}
-                <div className="space-y-1.5">
-                  <Label htmlFor="pw-current">
-                    Current password
-                  </Label>
+              <div className="mt-4 rounded-xl border border-destructive/20 p-4">
+                <h4 className="text-sm font-semibold text-destructive">
+                  Deactivate account
+                </h4>
 
-                  <PasswordInput
-                    id="pw-current"
-                    value={pw.current}
-                    maxLength={64}
-                    autoComplete="current-password"
-                    onChange={(v) =>
-                      setPw({ ...pw, current: v })
-                    }
-                  />
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                  Deactivating your account will end your
+                  current session and revoke your access tokens.
+                </p>
 
-                  {pwErrors.current && (
-                    <p className="text-xs text-destructive">
-                      {pwErrors.current}
+                {confirmDeactivate ? (
+                  <div className="mt-4 space-y-3">
+                    <p className="text-sm font-medium text-destructive">
+                      Are you sure you want to deactivate your account?
                     </p>
-                  )}
-                </div>
 
-                <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={deactivating}
+                        onClick={() =>
+                          setConfirmDeactivate(false)
+                        }
+                      >
+                        Cancel
+                      </Button>
 
-                  {/* NEW PASSWORD */}
-                  <div className="space-y-1.5">
-                    <Label htmlFor="pw-next">
-                      New password
-                    </Label>
-
-                    <PasswordInput
-                      id="pw-next"
-                      value={pw.next}
-                      maxLength={64}
-                      autoComplete="new-password"
-                      onChange={(v) =>
-                        setPw({ ...pw, next: v })
-                      }
-                    />
-
-                    {pwErrors.next && (
-                      <p className="text-xs text-destructive">
-                        {pwErrors.next}
-                      </p>
-                    )}
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        disabled={deactivating}
+                        onClick={() => void deactivate()}
+                      >
+                        {deactivating
+                          ? "Deactivating..."
+                          : "Confirm deactivation"}
+                      </Button>
+                    </div>
                   </div>
-
-                  {/* CONFIRM NEW PASSWORD */}
-                  <div className="space-y-1.5">
-                    <Label htmlFor="pw-confirm">
-                      Confirm new password
-                    </Label>
-
-                    <PasswordInput
-                      id="pw-confirm"
-                      value={pw.confirm}
-                      maxLength={64}
-                      autoComplete="new-password"
-                      onChange={(v) =>
-                        setPw({ ...pw, confirm: v })
-                      }
-                    />
-
-                    {pwErrors.confirm && (
-                      <p className="text-xs text-destructive">
-                        {pwErrors.confirm}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {/* PASSWORD FORM ACTIONS */}
-                <div className="flex flex-wrap justify-end gap-2 border-t border-border/70 pt-4">
+                ) : (
                   <Button
                     type="button"
                     variant="outline"
-                    disabled={pwBusy}
-                    className={`rounded-lg px-5 ${outlineBtn}`}
-                    onClick={resetPassword}
+                    onClick={() =>
+                      setConfirmDeactivate(true)
+                    }
+                    className="mt-3 border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
                   >
-                    Cancel
+                    Deactivate account
                   </Button>
-
-                  <Button
-                    type="submit"
-                    variant="secondary"
-                    disabled={pwBusy}
-                    className="rounded-lg px-5"
-                  >
-                    {pwBusy
-                      ? "Updating..."
-                      : "Update password"}
-                  </Button>
-                </div>
-              </form>
+                )}
+              </div>
             </section>
           )}
         </div>
